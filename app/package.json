@@ -1,0 +1,21 @@
+{
+  "name": "finca-viva-beta",
+  "version": "1.0.0",
+  "description": "Beta de diseño sintrópico (Finca Viva, nombre de trabajo)",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build && node scripts/gen-sw.mjs dist",
+    "preview": "vite preview --host --port 4173",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "check": "npm test && npm run build && npm run test:e2e"
+  },
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module"
+}
