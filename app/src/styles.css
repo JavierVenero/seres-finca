@@ -60,7 +60,7 @@ input, select { display: block; width: 100%; margin-top: .25em; font: inherit; p
 .stagebar button { border: 0; background: #fff; font: inherit; padding: .6em .2em; color: var(--green); min-height: 44px; }
 .stagebar button.on { background: var(--green); color: #fff; font-weight: 700; }
 #view > .muted.small { margin: 0 .7rem; }
-.planwrap { margin: .4rem .6rem; background: #fff; border: 1px solid var(--line); border-radius: 12px; touch-action: none; }
+.planwrap { margin: .4rem .6rem; background: #fff; border: 1px solid var(--line); border-radius: 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
 #planSvg { width: 100%; height: auto; display: block; max-height: 62vh; }
 #planSvg .plot { fill: #eef0dc; stroke: var(--earth); stroke-width: .08; }
 #planSvg .grid { stroke: #d9dcc3; stroke-width: .02; }
@@ -137,3 +137,10 @@ details > summary { cursor: pointer; }
   body { background: #fff; }
   .card { break-inside: avoid; border-color: #999; }
 }
+#planSvg .sug-ring { fill: rgba(255, 255, 255, .85); stroke: #d14b00; stroke-width: .07; }
+#planSvg .sug.later .sug-ring { stroke-dasharray: .2 .12; fill: rgba(255, 255, 255, .5); }
+#planSvg .sug { cursor: pointer; }
+.summary { margin: .3rem .6rem; padding: .5em .7em; border-radius: 10px; font-size: .95rem; }
+.summary.good { background: #e3f1e4; }
+.summary.bad { background: #fbe4e2; }
+.summary.unknown { background: #e8e9ef; }

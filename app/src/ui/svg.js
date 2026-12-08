@@ -68,6 +68,10 @@ export function planSVG(design, stageId, opts = {}) {
       parts.push(`<g ${common}>${ghost}<circle cx="${el.x}" cy="${Y(el.y)}" r="${r}" class="crown${unknown}"/><circle cx="${el.x}" cy="${Y(el.y)}" r="${Math.max(fs * 0.9, 0.3)}" class="hit"/><text x="${el.x}" y="${Y(el.y) + fs * 0.35}" font-size="${fs}" class="ico">${sp?.icon || '❓'}</text><text x="${el.x}" y="${Y(el.y) + fs * 1.6}" font-size="${fs * 0.7}" class="lbl">${esc(sp?.name || '')}</text></g>`);
     }
   }
+  // huecos sugeridos para vecinos de la planta seleccionada
+  (opts.suggestions || []).forEach((sg) => {
+    parts.push(`<g class="sug ${sg.later ? 'later' : ''}" data-sug="${sg.id}" data-x="${sg.x}" data-y="${sg.y}"><circle cx="${sg.x}" cy="${Y(sg.y)}" r="${fs * 0.85}" class="sug-ring"/><text x="${sg.x}" y="${Y(sg.y) + fs * 0.3}" font-size="${fs * 0.8}" class="ico">${sg.icon}</text></g>`);
+  });
   // sugerencia
   if (opts.preview) {
     parts.push(`<circle cx="${opts.preview.x}" cy="${Y(opts.preview.y)}" r="${fs * 0.9}" class="preview"/>`);

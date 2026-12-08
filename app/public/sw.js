@@ -14,8 +14,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return; // la previsión nunca se sirve de caché
   if (e.request.mode === 'navigate') {
-    e.respondWith(fetch(e.request).catch(() => caches.match('./index.html', { ignoreSearch: true })));
+    e.respondWith(fetch(e.request).catch(() => caches.match('./index.html', { ignoreSearch: true, ignoreVary: true })));
     return;
   }
-  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((r) => r || fetch(e.request)));
+  e.respondWith(caches.match(e.request, { ignoreSearch: true, ignoreVary: true }).then((r) => r || fetch(e.request)));
 });

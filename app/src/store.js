@@ -45,7 +45,7 @@ export function sampleDesigns() {
   b.plot = { width: 10, depth: 8 };
   b.windFrom = [];
   b.elements = [
-    { id: 'b_muro', kind: 'shade', label: 'Muro de 2,5 m', x: 5, y: 0.3, height: 2.5, width: 10 },
+    { id: 'b_muro', kind: 'shade', label: 'Muro', x: 5, y: 0.3, height: 2.5, width: 10 },
     { id: 'b_lim', kind: 'plant', speciesId: 'limonero', x: 5, y: 2, exposure: 'auto', wind: 'auto' },
     { id: 'b_agua', kind: 'water', label: 'Depósito', x: 9, y: 7, width: 1 },
   ];

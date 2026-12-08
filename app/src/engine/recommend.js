@@ -91,9 +91,48 @@ export function evaluateElement(design, el, stageId) {
     const need = WATER_LABEL[sp.water].toLowerCase();
     out.infos.push({ kind: 'inferida', factor: 'Agua', text: nw ? `Agua que pide: ${need}. El punto de agua más cercano está a ${fmt(nw.d)} m.` : `Agua que pide: ${need}. No has marcado ningún punto de agua.`, sources: [sp.source?.id] });
   }
+  const lightOrWind = out.issues.some((i) => (i.factor === 'Luz' || i.factor === 'Viento'));
+  if (lightOrWind && el.exposure !== 'sol' && el.exposure !== 'manana' && el.exposure !== 'tarde' && el.exposure !== 'sombra') {
+    const bs = betterSpot(design, el);
+    out.better = bs;
+    if (bs) out.infos.unshift({ kind: 'inferida', factor: 'Propuesta', text: bs.text, sources: ['solar'] });
+    else out.infos.unshift({ kind: 'inferida', factor: 'Propuesta', text: 'En tu parcela no encontramos un punto con la luz que pide hoy y cuando crezca. Revisa las sombras marcadas o valora otra especie.' });
+  }
   if (sp.spreads) out.infos.push({ kind: 'inferida', factor: 'Espacio', text: sp.notes[0], sources: [sp.source?.id] });
   if (sp.height?.conflict) out.infos.push({ kind: 'sin_base', factor: 'Datos', text: sp.height.conflict, sources: [sp.source?.id] });
   return out;
+}
+
+// ----- Sitio mejor para una planta con problemas de luz o viento -----
+export function betterSpot(design, el) {
+  const sp = speciesOf(el);
+  if (!sp || !sp.light || !adultSize(sp)) return null;
+  const stages = sp.lifecycle === 'anual' ? ['hoy'] : ['hoy', 'adulto'];
+  const r = adultSize(sp).w / 2;
+  let best = null;
+  const W = design.plot.width;
+  const D = design.plot.depth;
+  for (let x = 0.5; x <= W - 0.5; x += 0.5) {
+    for (let y = 0.5; y <= D - 0.5; y += 0.5) {
+      const dist = Math.hypot(x - el.x, y - el.y);
+      if (dist < 0.5 || (best && dist >= best.d)) continue;
+      if (occupied(design, x, y, [el.id], 'adulto', r)) continue;
+      // margen de 0,5 m hacia el sur: no proponemos un punto que esté justo en el borde de una sombra
+      const fits = stages.every((st) => {
+        const h = Math.min(sizeAt(sp, st)?.h || 1, 1);
+        return [y, y - 0.5].every((yy) => lightFit(sp.light, lightAt(design, x, yy, st, el.id, h).light).ok === true);
+      });
+      if (!fits) continue;
+      if (sp.wind === 'proteger' && windExposedAuto(design, x, y)) continue;
+      best = { x, y, d: dist };
+    }
+  }
+  if (!best) return null;
+  const dx = best.x - el.x;
+  const dy = best.y - el.y;
+  const ang = (Math.atan2(dx, dy) * 180) / Math.PI;
+  const dir = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'][Math.round(((ang + 360) % 360) / 45) % 8];
+  return { ...best, dir, text: `Hay un sitio mejor ${DIR_LABEL[dir]}, a unos ${fmt(best.d)} m (${fmt(best.x)} m desde el oeste, ${fmt(best.y)} m desde el sur): ahí tendría la luz que pide hoy y cuando crezca.` };
 }
 
 // ----- Búsqueda de hueco para un vecino -----

@@ -27,7 +27,9 @@ export function firstActions(design) {
     const hard = rec.evalFocus.issues.filter((i) => !i.soft);
     const soft = rec.evalFocus.issues.filter((i) => i.soft);
     if (hard.length) {
-      actions.push({ title: `Cambia de sitio ${A.name.toLowerCase()} o corrige su lugar`, text: hard.map((i) => i.text).join(' '), kind: 'inferida' });
+      actions.push({ title: `Cambia de sitio ${A.name.toLowerCase()} o corrige su lugar`, text: `${hard.map((i) => i.text).join(' ')} ${rec.evalFocus.better ? rec.evalFocus.better.text : ''}`.trim(), kind: 'inferida' });
+    } else if (soft.length && rec.evalFocus.better) {
+      actions.push({ title: `Mejor, planta ${A.name.toLowerCase()} un poco más allá`, text: `${soft.map((i) => i.text).join(' ')} ${rec.evalFocus.better.text}`, kind: 'inferida' });
     } else {
       const rAd = rec.A.width ? (rec.A.width.min + rec.A.width.max) / 4 : null;
       actions.push({

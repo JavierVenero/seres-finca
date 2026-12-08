@@ -182,13 +182,38 @@ function disenoHTML() {
     ${STAGES.map((s) => `<button data-stage="${s.id}" class="${stage === s.id ? 'on' : ''}" role="tab" aria-selected="${stage === s.id}">${s.label}</button>`).join('')}
   </div>
   <p class="muted small">Plano: norte arriba. Sombra gris = sombra a mediodía en invierno en esta etapa. Círculo punteado = copa adulta. ${d.windFrom.length ? 'Franja rayada = zona expuesta al viento.' : ''} Arrastra un elemento para moverlo; el consejo se recalcula al soltarlo.</p>
-  <div class="planwrap" id="planWrap">${planSVG(d, stage, { preview })}</div>
+  ${rec ? summaryHTML(rec, stage) : ''}
+  <div class="planwrap" id="planWrap">${planSVG(d, stage, { preview, suggestions: suggestionsOf(rec) })}</div>
+  ${rec && !rec.insufficient ? '<p class="muted small">Círculos naranjas en el plano: huecos sugeridos para vecinos (discontinuo = más adelante). Tócalos para plantarlos ahí.</p>' : ''}
   ${focus ? focusPanel(focus) : '<p class="note">Toca una planta del plano o añade una desde «Parcela».</p>'}
   <details class="card" ${S.profileOpen === false ? '' : 'open'} id="profileBox"><summary><strong>Perfil (de sur a norte)</strong></summary>${profileSVG(d, stage)}
     <p class="muted small">Tamaños intermedios: ${Object.entries(ASSUMPTIONS.yearsToAdult).map(([k, v]) => `${GROWTH_LABEL[k].toLowerCase()} ≈ ${v} años hasta adulto`).join(', ')}; plantón de ${fmt(ASSUMPTIONS.seedlingHeight)} m. Son <strong>supuestos de la app</strong>, no datos de fuente. Los tamaños adultos sí vienen de la fuente.</p>
   </details>
   ${rec ? recHTML(rec, stage) : ''}
   ${legendHTML()}`;
+}
+
+function suggestionsOf(rec) {
+  if (!rec || rec.insufficient) return [];
+  const now = rec.groups.cerca.filter((r) => r.placement && r.placement.x != null).slice(0, 5);
+  const later = rec.groups.mas_tarde.filter((r) => r.placement && r.placement.x != null).slice(0, 2);
+  const out = [];
+  [...now.map((r) => ({ r, later: false })), ...later.map((r) => ({ r, later: true }))].forEach(({ r, later: l }) => {
+    // no dibujar dos sugerencias encima una de otra
+    if (out.some((o) => Math.hypot(o.x - r.placement.x, o.y - r.placement.y) < 0.9)) return;
+    out.push({ id: r.species.id, icon: r.species.icon, x: r.placement.x, y: r.placement.y, later: l });
+  });
+  return out;
+}
+
+function summaryHTML(rec, stage) {
+  const A = rec.A;
+  const st = STAGES.find((s) => s.id === stage).label.toLowerCase();
+  if (rec.insufficient) return `<p class="summary unknown" id="summary">${A.icon} <strong>${esc(A.name)}</strong> · ${st}: no hay base para aconsejar (faltan datos). Te decimos qué observar abajo.</p>`;
+  const ev = rec.evalFocus;
+  const site = ev.issues.some((i) => !i.soft) ? 'este sitio no le conviene' : ev.issues.length ? 'sitio aceptable con reparos' : 'buen sitio';
+  const g = rec.groups;
+  return `<p class="summary ${ev.issues.length ? 'bad' : 'good'}" id="summary">${A.icon} <strong>${esc(A.name)}</strong> · ${st}: ${site}. ${g.cerca.length} vecinos posibles, ${g.mas_tarde.length} para más adelante, ${g.separar.length + g.evitar.length} a separar, ${g.sin_base.length} sin base.</p>`;
 }
 
 function focusPanel(el) {
@@ -251,6 +276,7 @@ function recHTML(rec, stage) {
   let html = `<section class="card" id="sitePanel"><h2>Su sitio · ${stageLabel}</h2>
     ${ev.issues.length ? `<p class="verdict bad" id="siteVerdict">${ev.issues.some((i) => !i.soft) ? 'Este sitio no le conviene' : 'Sitio aceptable con reparos'}</p>` : `<p class="verdict good" id="siteVerdict">${rec.insufficient ? 'No hay base para valorar este sitio' : 'Este sitio le conviene'}</p>`}
     <ul class="reasons">${withSpUrls(own, A).map(reasonHTML).join('')}</ul>
+    ${ev.better ? `<button class="btn small" data-act="moveBetter" data-x="${ev.better.x}" data-y="${ev.better.y}">Mover ${esc(A.name.toLowerCase())} a ese sitio</button>` : ''}
     ${A.source ? `<p class="muted small">Datos de la especie: ${srcLink('ncsu', { spUrl: A.source.url })} · ${esc(SOURCES.ncsu.region)}. Sin validar todavía en Canarias.</p>` : ''}
   </section>`;
   if (rec.insufficient) {
@@ -451,6 +477,14 @@ function bindPlanDrag() {
     return { x: p.x, y: S.design.plot.depth - p.y };
   };
   svg.addEventListener('pointerdown', (ev) => {
+    const sg = ev.target.closest('[data-sug]');
+    if (sg) {
+      ev.preventDefault();
+      const sp = getSpecies(sg.dataset.sug);
+      S.design.elements.push({ id: uid('e'), kind: 'plant', speciesId: sp.id, x: +sg.dataset.x, y: +sg.dataset.y, exposure: 'auto', wind: 'auto' });
+      touch(); setMsg(`${sp.name} plantado en el hueco sugerido.`); render();
+      return;
+    }
     const g = ev.target.closest('[data-id]');
     if (!g) return;
     const el = S.design.elements.find((e) => e.id === g.dataset.id);
@@ -540,6 +574,11 @@ async function onAct(ev) {
       touch(); setMsg(`${sp.name} añadido. Sigue diseñando alrededor de la planta seleccionada.`); render(); break;
     }
     case 'forecast': doForecast(); break;
+    case 'moveBetter': {
+      const el = focusEl();
+      el.x = +b.dataset.x; el.y = +b.dataset.y;
+      touch(); render(); setMsg('Movido al sitio propuesto. Consejo recalculado.'); break;
+    }
     default: break;
   }
 }
