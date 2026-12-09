@@ -123,4 +123,21 @@ export const SOURCES = {
   },
 };
 
+SOURCES.copernicusDem = {
+  id: 'copernicusDem', short: 'Copernicus DEM 90 m (vía Open-Meteo)',
+  title: 'Copernicus DEM GLO-90 (2021), modelo digital de elevaciones de 90 m, servido por la API de elevación de Open-Meteo.',
+  url: 'https://open-meteo.com/en/docs/elevation-api', region: 'Global',
+  note: 'Altitud media de una celda de unos 90 m: en laderas empinadas puede diferir de tu punto exacto.',
+};
+SOURCES.wikiMedianias = {
+  id: 'wikiMedianias', short: 'Wikipedia · Medianías',
+  title: 'Wikipedia, «Zona de medianías (Canarias)»: franja entre 600 y 1500 m. Fuente divulgativa.',
+  url: 'https://es.wikipedia.org/wiki/Zona_de_median%C3%ADas_(Canarias)', region: 'Canarias',
+};
+SOURCES.wikiCumbres = {
+  id: 'wikiCumbres', short: 'Wikipedia · cumbres',
+  title: 'Coordenadas de Teide, Pico de las Nieves, Roque de los Muchachos y Peñas del Chache (Wikipedia, consultadas el 9-12-2026).',
+  url: 'https://en.wikipedia.org/wiki/Teide', region: 'Canarias',
+};
+
 export const NCSU_BASE = 'https://plants.ces.ncsu.edu/plants/';

@@ -128,7 +128,7 @@ test('fallo de geolocalización: se puede seguir sin ubicación', async ({ page 
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Diseñar mi parcela' }).click();
-  await page.getByRole('button', { name: /Usar mi ubicación/ }).click();
+  await page.getByRole('button', { name: /Usar la ubicación de mi móvil/ }).click();
   await expect(page.locator('#geoMsg')).toContainText('No hay ubicación');
   await page.locator('#island').selectOption('Tenerife');
   await expect(page.locator('#locText')).toContainText('Tenerife');
@@ -216,4 +216,24 @@ test('plan con varias plantas muestra el estado de todas', async ({ page }) => {
   await page.locator('[data-tab="plan"]').click();
   await expect(page.locator('#allPlants')).toContainText('Limonero');
   await expect(page.locator('#allPlants')).toContainText('Olivo');
+});
+
+test('ubicación del móvil: deduce isla, vertiente, altitud y zona, y todo se puede corregir', async ({ page, context }) => {
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: 28.42, longitude: -16.55, accuracy: 8 });
+  let asked = '';
+  await page.route('https://api.open-meteo.com/v1/elevation**', (route) => { asked = route.request().url(); route.fulfill({ json: { elevation: [720.0] } }); });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Diseñar mi parcela' }).click();
+  await page.getByRole('button', { name: /Usar la ubicación de mi móvil/ }).click();
+  await expect(page.locator('#geoMsg')).toContainText('±8 m');
+  await expect(page.locator('#vertiente')).toHaveValue('norte');
+  await expect(page.locator('#derivedNote')).toContainText('Teide');
+  await page.getByRole('button', { name: /Consultar la altitud/ }).click();
+  await expect(page.locator('#altitud')).toHaveValue('720');
+  await expect(page.locator('#zona')).toHaveValue('medianias');
+  expect(asked).toContain('latitude=28.42&longitude=-16.55');
+  // corrección manual
+  await page.locator('#vertiente').selectOption('sur');
+  await expect(page.locator('#derivedNote')).toContainText('Vertiente indicada por ti');
 });

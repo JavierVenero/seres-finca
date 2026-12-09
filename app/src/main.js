@@ -10,6 +10,7 @@ import { fetchForecast, forecastStatus, VALID_HOURS, dirLabel } from './meteo.js
 import { planSVG, profileSVG } from './ui/svg.js';
 import { esc, fmt, timeLabel, download } from './ui/util.js';
 import { energyView, bindEnergy } from './ui/energy.js';
+import { applyDerived, fetchElevation, elevationUrl, MEDIANIAS } from './engine/locate.js';
 
 const ISLANDS = {
   'Gran Canaria': [27.96, -15.6], Tenerife: [28.29, -16.52], 'La Palma': [28.68, -17.86], 'La Gomera': [28.1, -17.23],
@@ -109,15 +110,17 @@ function parcelaHTML() {
   const d = S.design;
   const loc = d.location || { mode: 'none' };
   let locText = 'Sin ubicación. No es obligatoria: sin ella usamos la latitud media de Canarias para calcular sombras.';
-  if (loc.mode === 'gps') locText = `Ubicación del móvil: ${fmt(loc.lat, 3)}, ${fmt(loc.lon, 3)} (precisión ±${Math.round(loc.accuracy || 0)} m según el móvil). Es aproximada: corrige a mano si hace falta.`;
-  if (loc.mode === 'manual') locText = `Ubicación manual: ${esc(loc.island || '')}${loc.lat != null ? ` · ${fmt(loc.lat, 3)}, ${fmt(loc.lon, 3)}` : ''}${loc.approx ? ' (centro aproximado de la isla)' : ''}`;
+  if (loc.mode === 'gps') locText = `Ubicación del móvil: ${fmt(loc.lat, 5)}, ${fmt(loc.lon, 5)} · precisión ±${Math.round(loc.accuracy || 0)} m según el móvil${loc.island ? ` · ${esc(loc.island)}` : ''}.`;
+  if (loc.mode === 'manual') locText = `Ubicación manual: ${esc(loc.island || '')}${loc.lat != null ? ` · ${fmt(loc.lat, 5)}, ${fmt(loc.lon, 5)}` : ''}${loc.approx ? ' (centro aproximado de la isla: no sirve para deducir vertiente ni altitud)' : ''}`;
   const outside = loc.lat != null && !inCanarias(loc.lat, loc.lon);
   const site = { vertiente: 'nose', zona: 'nose', altitud: null, ...(d.site || {}) };
+  const canAskElevation = loc.lat != null && !loc.approx && !d.isSample;
   return `
   <section class="card">
     <h2>¿Dónde está?</h2>
-    <p class="muted">Opcional. La ubicación no sale de tu móvil salvo que pidas la previsión del tiempo.</p>
-    <button class="btn" data-act="geo">📍 Usar mi ubicación aproximada</button>
+    <p class="muted">Recomendado: la posición decide qué datos regionales se aplican. No sale de tu móvil salvo que tú pidas la altitud o la previsión del tiempo (te decimos antes qué se envía).</p>
+    <button class="btn" data-act="geo">📍 Usar la ubicación de mi móvil</button>
+    <p class="muted small">Mejor al aire libre y de pie en la parcela. Te diremos la precisión que da el móvil; con ella deducimos isla, vertiente, altitud y zona, y la latitud para calcular las sombras.</p>
     ${S.geo ? `<p class="note ${S.geo.state}" id="geoMsg">${esc(S.geo.text)}</p>` : ''}
     <label>O elige isla
       <select id="island"><option value="">—</option>${Object.keys(ISLANDS).map((i) => `<option ${loc.island === i ? 'selected' : ''}>${i}</option>`).join('')}</select>
@@ -132,7 +135,10 @@ function parcelaHTML() {
       <label>Vertiente de la isla<select id="vertiente">${[['nose', 'No lo sé'], ['norte', 'Norte'], ['sur', 'Sur'], ['este', 'Este'], ['oeste', 'Oeste']].map(([v, l]) => `<option value="${v}" ${site.vertiente === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>Zona<select id="zona">${[['nose', 'No lo sé'], ['costa', 'Costa (zona baja)'], ['medianias', 'Medianías'], ['cumbre', 'Cumbre']].map(([v, l]) => `<option value="${v}" ${site.zona === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     </div>
+    ${originNote(d)}
     <label>Altitud aproximada (m, opcional)<input id="altitud" type="number" min="0" max="3800" step="10" value="${site.altitud ?? ''}" placeholder="Si no la sabes, déjalo vacío"></label>
+    ${canAskElevation ? `<button class="btn small" data-act="elevation">⛰ Consultar la altitud del terreno</button>
+      <p class="muted small">Envía tus coordenadas redondeadas a unos 100 m (${fmt(loc.lat, 3)}, ${fmt(loc.lon, 3)}) a ${srcLink('copernicusDem')}. Da la altitud media de una celda de 90 m.</p>` : ''}
     <p class="muted small">Con esto aplicamos los consejos de fuentes canarias (Cabildos, ICIA, Gobierno de Canarias) que dependen del lugar, por ejemplo para mango, papayo o aguacatero.</p>
     <label>¿Hiela alguna vez en tu parcela?
       <select id="frost"><option value="nose" ${d.frost === 'nose' ? 'selected' : ''}>No lo sé</option><option value="no" ${d.frost === 'no' ? 'selected' : ''}>No</option><option value="si" ${d.frost === 'si' ? 'selected' : ''}>Sí</option></select>
@@ -166,6 +172,17 @@ function parcelaHTML() {
     <p class="muted small">Identificar por foto no está en esta beta: no hemos encontrado una fuente autorizada que funcione sin clave y sin enviar tu foto a un tercero. Usa el buscador.</p>
   </section>
   <button class="btn primary big" data-tab="diseno">Ver el diseño →</button>`;
+}
+
+const ORIGIN = { posicion: 'estimada por tu posición', altitud: `estimada por la altitud (medianías ${MEDIANIAS.min}–${MEDIANIAS.max} m)`, gps: 'del GPS del móvil', dem: 'del modelo de terreno', manual: 'indicada por ti' };
+function originNote(d) {
+  const src = (d.site && d.site.src) || {};
+  const parts = [];
+  if (src.vertiente) parts.push(`Vertiente ${ORIGIN[src.vertiente]}${src.vertiente === 'posicion' ? ' ' + srcLink('wikiCumbres') : ''}.`);
+  if (d.derived && d.derived.vertienteText && src.vertiente !== 'manual') parts.push(esc(d.derived.vertienteText));
+  if (src.altitud) parts.push(`Altitud ${ORIGIN[src.altitud]}${src.altitud === 'gps' && d.location?.altAccuracy != null ? ` (±${Math.round(d.location.altAccuracy)} m)` : ''}${src.altitud === 'gps' ? '; la del GPS suele ser menos fiable que la horizontal' : ''}.`);
+  if (src.zona) parts.push(`Zona ${ORIGIN[src.zona]}${src.zona === 'altitud' ? ' ' + srcLink('wikiMedianias') : ''}.`);
+  return parts.length ? `<p class="note" id="derivedNote">${parts.join(' ')} Puedes cambiar cualquier valor a mano.</p>` : '';
 }
 
 function elementRow(el) {
@@ -457,10 +474,17 @@ function bind() {
     touch(); render();
   }));
   $('#designName')?.addEventListener('change', (e) => { S.design.name = e.target.value.trim() || 'Mi parcela'; touch(); render(); });
-  ['vertiente', 'zona'].forEach((k) => $('#' + k)?.addEventListener('change', (e) => { S.design.site = { ...(S.design.site || {}), [k]: e.target.value }; touch(); render(); }));
+  const setSite = (k, v) => {
+    const site = { ...(S.design.site || {}) };
+    site[k] = v;
+    site.src = { ...(site.src || {}), [k]: 'manual' };
+    S.design.site = site;
+  };
+  ['vertiente', 'zona'].forEach((k) => $('#' + k)?.addEventListener('change', (e) => { setSite(k, e.target.value); touch(); render(); }));
   $('#altitud')?.addEventListener('change', (e) => {
     const v = parseFloat(String(e.target.value).replace(',', '.'));
-    S.design.site = { ...(S.design.site || {}), altitud: Number.isFinite(v) ? v : null };
+    setSite('altitud', Number.isFinite(v) ? v : null);
+    applyDerived(S.design);
     touch(); render();
   });
   $('#frost')?.addEventListener('change', (e) => { S.design.frost = e.target.value; touch(); render(); });
@@ -469,6 +493,9 @@ function bind() {
     if (!v) return;
     const [lat, lon] = ISLANDS[v];
     S.design.location = { mode: 'manual', island: v, lat, lon, approx: true };
+    S.design.derived = null;
+    const src = (S.design.site && S.design.site.src) || {};
+    if (src.vertiente === 'posicion') { delete src.vertiente; S.design.site.vertiente = 'nose'; }
     touch(); render();
   });
   ['pw', 'pd'].forEach((id) => $('#' + id)?.addEventListener('change', (e) => {
@@ -585,8 +612,10 @@ async function onAct(ev) {
       const lon = parseFloat(String($('#lon').value).replace(',', '.'));
       if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) { setMsg('Coordenadas no válidas.', 'warn'); return; }
       d.location = { mode: 'manual', island: 'Coordenadas escritas a mano', lat, lon };
+      applyDerived(d);
       touch(); render(); break;
     }
+    case 'elevation': doElevation(); break;
     case 'addPlant': S.sheet = { type: 'species', q: '' }; render(); break;
     case 'closeSheet': S.sheet = null; render(); break;
     case 'pickSp': addPlant(getSpecies(b.dataset.id)); break;
@@ -661,9 +690,12 @@ function doGeo() {
   render();
   navigator.geolocation.getCurrentPosition(
     (pos) => {
-      const { latitude: lat, longitude: lon, accuracy } = pos.coords;
+      const { latitude: lat, longitude: lon, accuracy, altitude, altitudeAccuracy } = pos.coords;
       S.design.location = { mode: 'gps', lat, lon, accuracy };
-      S.geo = { state: 'good', text: `Ubicación obtenida con una precisión de ±${Math.round(accuracy)} m según tu móvil. No es exacta: revisa medidas y orientación a mano.` };
+      const hasAlt = typeof altitude === 'number';
+      applyDerived(S.design, hasAlt ? { altitud: altitude, altitudSource: 'gps' } : {});
+      S.design.location.altAccuracy = hasAlt ? altitudeAccuracy : null;
+      S.geo = { state: 'good', text: `Ubicación obtenida: precisión ±${Math.round(accuracy)} m según tu móvil.${hasAlt ? ` Altitud del GPS: ${Math.round(altitude)} m${typeof altitudeAccuracy === 'number' ? ` (±${Math.round(altitudeAccuracy)} m)` : ''}.` : ' Tu móvil no da altitud: puedes consultarla abajo o escribirla.'} Revisa abajo lo que hemos deducido.` };
       touch(); render();
     },
     (err) => {
@@ -671,8 +703,23 @@ function doGeo() {
       S.geo = { state: 'warn', text: `No hay ubicación (${why}). No pasa nada: elige la isla o escribe coordenadas, o sigue sin ellas.` };
       render();
     },
-    { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 },
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
   );
+}
+
+async function doElevation() {
+  const loc = S.design.location;
+  if (!navigator.onLine) { setMsg('Sin conexión: no se puede consultar la altitud.', 'warn'); return; }
+  try {
+    setMsg('Consultando altitud…');
+    const alt = await fetchElevation(loc.lat, loc.lon);
+    const site = S.design.site || {};
+    if (site.src) delete site.src.altitud; // la consulta explícita manda sobre el valor anterior
+    applyDerived(S.design, { altitud: alt, altitudSource: 'dem' });
+    touch(); render(); setMsg(`Altitud del terreno: ${Math.round(alt)} m.`);
+  } catch (e) {
+    setMsg('No se pudo consultar la altitud: ' + e.message + '. Escríbela a mano.', 'warn');
+  }
 }
 
 async function doForecast() {

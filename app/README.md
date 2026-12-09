@@ -22,8 +22,8 @@ activa el service worker. Desde el ordenador, `localhost:4173` sí lo activa.
 ## Pruebas
 
 ```bash
-npm test               # 28 pruebas unitarias del motor (vitest)
-npm run test:e2e       # 11 pruebas de navegador en tamaño móvil (Playwright + Chrome instalado)
+npm test               # 37 pruebas unitarias del motor (vitest)
+npm run test:e2e       # 12 pruebas de navegador en tamaño móvil (Playwright + Chrome instalado)
 npm run check          # todo: unitarias, compilación y navegador
 ```
 
@@ -41,6 +41,9 @@ Las pruebas de navegador usan el Chrome del sistema (`channel: 'chrome'`). Si no
   café bajo aguacate, mango, papayo y naranjo en Agaete, práctica local observada).
 - `src/engine/`: crecimiento por etapas, luz (sombra a mediodía del solsticio de invierno), viento, heladas,
   recomendación por pares y plan de tres acciones.
+- `src/engine/locate.js`: de latitud y longitud a isla, vertiente (por la posición respecto a la cumbre, solo en
+  Tenerife y Gran Canaria), altitud (GPS o Copernicus DEM 90 m vía Open-Meteo, con permiso) y zona (medianías
+  600–1500 m). Todo estimado, con su origen visible y corregible a mano.
 - `src/meteo.js`: previsión de Open-Meteo bajo petición, coordenadas redondeadas a ~1 km, caduca a las 6 h.
 - `public/sw.js` + `scripts/gen-sw.mjs`: modo sin conexión (precaché de la app compilada).
 

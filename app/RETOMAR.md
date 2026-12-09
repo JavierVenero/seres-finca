@@ -21,6 +21,14 @@ Rama: `beta/finca-viva-sintropica`. `main` y los archivos originales de la raíz
 7. **Varias plantas**: el Plan ya resume el estado de todas; las tres acciones siguen calculándose para la seleccionada.
 8. **Fotos** con autoría y licencia (Wikimedia Commons) en la ficha.
 
+## Ubicación (9 dic)
+- Hecho: el GPS (alta precisión) alimenta isla, vertiente, altitud y zona; el usuario puede corregir cada valor.
+- Pendiente: vertiente en La Palma, La Gomera, El Hierro, Lanzarote y Fuerteventura (islas alargadas o cumbres sin
+  coordenadas verificadas). Lo correcto sería usar la orientación de la ladera calculada con el DEM (pedir 4–5 puntos
+  alrededor) en lugar de la dirección a la cumbre.
+- Pendiente: límites costa/medianías por isla y vertiente con fuente técnica (hoy 600–1500 m, fuente divulgativa).
+- La llamada real a la API de elevación no se ha podido probar desde aquí (red bloqueada): probarla en un móvil.
+
 ## Cómo verificar que nada se rompe
 
 ```bash
