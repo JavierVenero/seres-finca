@@ -23,7 +23,7 @@ activa el service worker. Desde el ordenador, `localhost:4173` sí lo activa.
 
 ```bash
 npm test               # 37 pruebas unitarias del motor (vitest)
-npm run test:e2e       # 12 pruebas de navegador en tamaño móvil (Playwright + Chrome instalado)
+npm run test:e2e       # 13 pruebas de navegador en tamaño móvil (Playwright + Chrome instalado)
 npm run check          # todo: unitarias, compilación y navegador
 ```
 
@@ -65,3 +65,9 @@ Las pruebas de navegador usan el Chrome del sistema (`channel: 'chrome'`). Si no
 ## Retomar
 
 Ver `RETOMAR.md`.
+
+## Sin conexión (modo avión)
+
+Tras abrirla una vez con red, funciona sin conexión todo salvo: consultar la altitud del terreno, la previsión
+y los enlaces externos (la app lo indica en su sitio). Instalable como app (manifest + iconos PNG; Chrome no da
+errores de instalabilidad). Probado con `tests/e2e/offline.spec.js`: recorrido completo con la red cortada.

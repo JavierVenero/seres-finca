@@ -98,6 +98,11 @@ function renderHome() {
         ${saved.length ? saved.map((x) => `<div class="saved"><button class="link" data-act="open" data-id="${x.id}">${esc(x.name)}</button><span class="muted">${timeLabel(x.savedAt)}</span><button class="link danger" data-act="del" data-id="${x.id}" aria-label="Borrar ${esc(x.name)}">Borrar</button></div>`).join('') : '<p class="muted">Aún no hay ninguno. Se guardan solo en este dispositivo.</p>'}
         <label class="btn ghost">Abrir un diseño exportado (.json)<input type="file" accept="application/json,.json" id="importFile" hidden></label>
       </div>
+      <details class="card" id="offlineInfo"><summary><strong>¿Funciona sin conexión?</strong></summary>
+        <p>Sí, después de abrirla una vez con conexión. Sin red funcionan: crear y editar diseños, el plano y el perfil, las recomendaciones, el plan, las fichas, guardar, exportar, y fijar la ubicación con el GPS.</p>
+        <p>Necesitan red: consultar la altitud del terreno, pedir la previsión del tiempo y abrir los enlaces a fuentes y buscadores.</p>
+        <p class="muted small">Para tenerla como una app: en Android, menú del navegador → «Instalar aplicación»; en iPhone, Compartir → «Añadir a pantalla de inicio».</p>
+      </details>
       <p class="muted small">Sin cuentas, sin analítica. Tus datos se quedan en este navegador salvo que tú pidas la previsión del tiempo (te avisamos antes).</p>
     </main>
     <div id="toast" class="toast"></div>`;
@@ -139,7 +144,8 @@ function parcelaHTML() {
     </div>
     ${originNote(d)}
     <label>Altitud aproximada (m, opcional)<input id="altitud" type="number" min="0" max="3800" step="10" value="${site.altitud ?? ''}" placeholder="Si no la sabes, déjalo vacío"></label>
-    ${canAskElevation ? `<button class="btn small" data-act="elevation">⛰ Consultar la altitud del terreno</button>
+    ${canAskElevation && !navigator.onLine ? '<p class="note warn" id="needsNet-elev">Consultar la altitud del terreno necesita conexión. Escríbela a mano o vuelve a esta pantalla cuando tengas cobertura.</p>' : ''}
+    ${canAskElevation && navigator.onLine ? `<button class="btn small" data-act="elevation">⛰ Consultar la altitud del terreno</button>
       <p class="muted small">Envía tus coordenadas redondeadas a unos 100 m (${fmt(loc.lat, 3)}, ${fmt(loc.lon, 3)}) a ${srcLink('copernicusDem')}. Da la altitud media de una celda de 90 m.</p>` : ''}
     <p class="muted small">Con esto aplicamos los consejos de fuentes canarias (Cabildos, ICIA, Gobierno de Canarias) que dependen del lugar, por ejemplo para mango, papayo o aguacatero.</p>
     <label>¿Hiela alguna vez en tu parcela?
@@ -425,7 +431,9 @@ function weatherHTML(st) {
   const loc = d.location || {};
   const hasLoc = loc.lat != null && !d.isSample && !String(loc.island || '').startsWith('Ficticia');
   if (d.isSample || String(loc.island || '').startsWith('Ficticia')) return '<p class="muted" id="fcState">Parcela de ejemplo ficticia: no pedimos previsión para un lugar inventado. En tu propio diseño sí podrás.</p>';
-  const btn = hasLoc
+  const btn = hasLoc && !navigator.onLine
+    ? '<p class="note warn" id="needsNet-fc">Pedir o actualizar la previsión necesita conexión. Lo demás de la app funciona sin red.</p>'
+    : hasLoc
     ? `<button class="btn" data-act="forecast">${st.state === 'none' ? 'Pedir previsión' : 'Actualizar previsión'}</button>
        <p class="muted small">Al pulsar, se envían coordenadas redondeadas (~1 km: ${fmt(loc.lat, 2)}, ${fmt(loc.lon, 2)}) a ${srcLink('openmeteo')}. Nada más.</p>`
     : '<p class="muted">Indica una ubicación o una isla en «Parcela» para poder pedir la previsión.</p>';
