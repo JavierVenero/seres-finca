@@ -35,3 +35,9 @@ Rama: `beta/finca-viva-sintropica`. `main` y los archivos originales de la raíz
 ```bash
 cd app && npm install && npm run check
 ```
+
+## Publicación (9 dic)
+- Rama `gh-pages`: copia de `main` en la raíz (web antigua) + beta compilada en `/beta/`. Javi debe cambiar la fuente
+  de Pages a `gh-pages` / root en Settings → Pages. URL de la beta: https://javiervenero.github.io/seres-finca/beta/
+- Para actualizar la beta: `cd app && npm run build`, copiar `dist/` a `beta/` en la rama `gh-pages`, commit y push.
+  Si cambia `main`, copiar también sus archivos a la raíz de `gh-pages`.
