@@ -22,8 +22,8 @@ activa el service worker. Desde el ordenador, `localhost:4173` sí lo activa.
 ## Pruebas
 
 ```bash
-npm test               # 22 pruebas unitarias del motor (vitest)
-npm run test:e2e       # 9 pruebas de navegador en tamaño móvil (Playwright + Chrome instalado)
+npm test               # 28 pruebas unitarias del motor (vitest)
+npm run test:e2e       # 11 pruebas de navegador en tamaño móvil (Playwright + Chrome instalado)
 npm run check          # todo: unitarias, compilación y navegador
 ```
 
@@ -32,10 +32,13 @@ Las pruebas de navegador usan el Chrome del sistema (`channel: 'chrome'`). Si no
 ## Cómo está hecha
 
 - Sin backend, sin cuentas, sin analítica, sin claves. Vanilla JS + Vite. Todo se guarda en `localStorage`.
-- `src/data/species.js`: 15 especies con datos de su ficha en NC State Extension (enlace por especie) y 42 del
+- `src/data/species.js`: 22 especies con ficha general (NC State Extension o UF/IFAS, enlace por especie) y 35 del
   catálogo anterior (seres-finca) **sin datos**: se pueden colocar, pero el motor responde «no hay base».
-  Cada especie tiene `regions.canarias.validated = false`: preparado para crecer por regiones sin mezclar climas.
-- `src/data/relations.js`: solo relaciones entre pares con fuente (platanera–cafeto; milpa maíz–judía–calabaza).
+- Capa regional `regions.canarias`: notas, ajustes (`override`) y reglas que dependen de vertiente, zona y altitud,
+  todas con fuente canaria. Hoy con fuente canaria: aguacatero, mango, papayo, platanera y cafeto. El resto sigue
+  sin validar en Canarias y la app lo dice. Fuera de Canarias no se aplica la capa (`src/engine/region.js`).
+- `src/data/relations.js`: solo relaciones entre pares con fuente (platanera–cafeto; milpa maíz–judía–calabaza;
+  café bajo aguacate, mango, papayo y naranjo en Agaete, práctica local observada).
 - `src/engine/`: crecimiento por etapas, luz (sombra a mediodía del solsticio de invierno), viento, heladas,
   recomendación por pares y plan de tres acciones.
 - `src/meteo.js`: previsión de Open-Meteo bajo petición, coordenadas redondeadas a ~1 km, caduca a las 6 h.

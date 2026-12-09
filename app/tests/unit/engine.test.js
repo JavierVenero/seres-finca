@@ -5,6 +5,7 @@ import { firstActions } from '../../src/engine/plan.js';
 import { sizeAt } from '../../src/engine/growth.js';
 import { noonElevation, inCanarias } from '../../src/engine/site.js';
 import { getSpecies, customSpecies, SPECIES } from '../../src/data/species.js';
+import { SOURCES } from '../../src/data/sources.js';
 import { forecastStatus, VALID_HOURS, forecastUrl } from '../../src/meteo.js';
 import { rainHarvest, batteryKWh } from '../../src/ui/energy.js';
 
@@ -19,10 +20,13 @@ const names = (arr) => arr.map((r) => r.species.id);
 
 describe('datos', () => {
   it('cada especie con datos cita su fuente', () => {
-    SPECIES.forEach((s) => { expect(s.source?.url).toMatch(/^https:\/\/plants\.ces\.ncsu\.edu\//); });
+    SPECIES.forEach((s) => { expect(s.source?.url).toMatch(/^https:\/\/(plants\.ces\.ncsu\.edu|ask\.ifas\.ufl\.edu)\//); });
   });
-  it('ninguna especie con datos está marcada como validada en Canarias', () => {
-    SPECIES.forEach((s) => expect(s.regions.canarias.validated).toBe(false));
+  it('solo se marcan con fuente canaria las especies que la tienen, y cada nota canaria cita una fuente canaria', () => {
+    const conFuente = SPECIES.filter((s) => s.regions.canarias.validated).map((s) => s.id).sort();
+    expect(conFuente).toEqual(['aguacatero', 'cafeto', 'mango', 'papayo', 'platanera']);
+    expect(getSpecies('limonero').regions.canarias.validated).toBe(false);
+    SPECIES.forEach((s) => (s.regions.canarias.notes || []).forEach((n) => expect(SOURCES[n.source].region).toMatch(/Canarias/)));
   });
 });
 
@@ -33,7 +37,7 @@ describe('crecimiento', () => {
     expect(sizeAt(lim, 'adulto').h).toBeCloseTo((3.0 + 6.1) / 2);
   });
   it('sin datos no inventa tamaño', () => {
-    expect(sizeAt(getSpecies('mango'), 'hoy')).toBeNull();
+    expect(sizeAt(getSpecies('almendro'), 'hoy')).toBeNull();
   });
 });
 
@@ -43,7 +47,7 @@ describe('recomendación', () => {
     expect(r.evalFocus.issues).toHaveLength(0);
     expect(names(r.groups.cerca)).toContain('romero');
     expect(names(r.groups.separar)).toContain('aguacatero');
-    expect(names(r.groups.sin_base)).toContain('mango');
+    expect(names(r.groups.sin_base)).toContain('almendro');
     r.groups.cerca.forEach((c) => expect(c.reasons.length).toBeGreaterThan(0));
   });
   it('el cafeto cambia entre hoy (aún no) y cuando crece el limonero (cerca)', () => {
@@ -117,6 +121,52 @@ describe('propuesta de sitio', () => {
     expect(ev.better.y).toBeGreaterThan(2);
     const moved = { ...b, elements: b.elements.map((e) => (e.id === b.focusId ? { ...e, x: ev.better.x, y: ev.better.y } : e)) };
     expect(evaluateElement(moved, moved.elements.find((e) => e.id === b.focusId), 'hoy').issues).toHaveLength(0);
+  });
+});
+
+describe('capa canaria', () => {
+  const withPlant = (id, site, loc) => {
+    const d = newDesign();
+    d.plot = { width: 20, depth: 16 };
+    d.site = site;
+    if (loc) d.location = loc;
+    d.elements = [{ id: 'p', kind: 'plant', speciesId: id, x: 10, y: 8 }];
+    d.focusId = 'p';
+    return d;
+  };
+  it('el mango usa el techo de altura canario (10 m) y no el de Florida', () => {
+    const r = recommend(withPlant('mango', { vertiente: 'sur', zona: 'costa', altitud: 50 }), 'p', 'adulto');
+    expect(r.evalFocus.size.h).toBe(10);
+  });
+  it('mismo mango: vertiente sur sin avisos, vertiente norte con aviso canario', () => {
+    const sur = evaluateElement(withPlant('mango', { vertiente: 'sur', zona: 'costa' }), { id: 'p', kind: 'plant', speciesId: 'mango', x: 10, y: 8 }, 'hoy');
+    const norte = evaluateElement(withPlant('mango', { vertiente: 'norte', zona: 'costa' }), { id: 'p', kind: 'plant', speciesId: 'mango', x: 10, y: 8 }, 'hoy');
+    expect(sur.issues.filter((i) => i.factor === 'Canarias')).toHaveLength(0);
+    expect(norte.issues.some((i) => i.factor === 'Canarias' && i.kind === 'documentada')).toBe(true);
+  });
+  it('papayo: al aire libre se evita fuera de la costa sur; en costa sur no; sin saberlo, sin base', () => {
+    const lim = (site) => recommend({ ...plotWithLemon(), site }, 'l', 'hoy');
+    expect(names(lim({ vertiente: 'norte', zona: 'medianias' }).groups.evitar)).toContain('papayo');
+    expect(names(lim({ vertiente: 'sur', zona: 'costa' }).groups.evitar)).not.toContain('papayo');
+    const unk = lim({ vertiente: 'nose', zona: 'nose' });
+    const pap = Object.values(unk.groups).flat().find((r) => r.species.id === 'papayo');
+    expect(pap.reasons.some((x) => x.kind === 'sin_base' && x.factor === 'Canarias')).toBe(true);
+  });
+  it('aguacatero por encima de 400 m: recomendación de variedad con fuente del Cabildo', () => {
+    const ev = recommend(withPlant('aguacatero', { vertiente: 'norte', zona: 'medianias', altitud: 600 }), 'p', 'hoy').evalFocus;
+    expect(ev.infos.some((i) => /Hass/.test(i.text) && i.sources.includes('cabildoTfAguacate2011'))).toBe(true);
+  });
+  it('fuera de Canarias no se aplican datos canarios', () => {
+    const d = withPlant('mango', { vertiente: 'norte', zona: 'costa' }, { mode: 'manual', lat: 40.4, lon: -3.7 });
+    const r = recommend(d, 'p', 'adulto');
+    expect(r.evalFocus.size.h).toBeGreaterThan(10);
+    expect(r.evalFocus.issues.some((i) => i.factor === 'Canarias')).toBe(false);
+    expect(r.evalFocus.infos.some((i) => i.factor === 'Región')).toBe(true);
+  });
+  it('café a la sombra de frutales en Agaete aparece como práctica canaria documentada', () => {
+    const r = recommend(withPlant('aguacatero', { vertiente: 'sur', zona: 'costa' }), 'p', 'adulto');
+    const caf = [...r.groups.cerca, ...r.groups.mas_tarde].find((x) => x.species.id === 'cafeto');
+    expect(caf.reasons.some((x) => x.kind === 'documentada' && x.sources.includes('cabildoGcCafe2022'))).toBe(true);
   });
 });
 

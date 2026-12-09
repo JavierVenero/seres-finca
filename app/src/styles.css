@@ -144,3 +144,8 @@ details > summary { cursor: pointer; }
 .summary.good { background: #e3f1e4; }
 .summary.bad { background: #fbe4e2; }
 .summary.unknown { background: #e8e9ef; }
+.badge.canarias { background: #fff1c2; color: #6a4a00; }
+.ficha h4 { margin: .5em 0 .2em; font-size: .92rem; }
+.elist2 { list-style: none; padding: 0; }
+.elist2 li { border-bottom: 1px solid var(--line); padding: .4em 0; }
+.verdict.small { font-size: .78rem; padding: .1em .4em; }

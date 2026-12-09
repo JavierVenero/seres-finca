@@ -1,14 +1,9 @@
 // Lectura del lugar: luz (sombras a mediodía), viento y heladas en un punto.
-import { getSpecies } from '../data/species.js';
 import { sizeAt } from './growth.js';
+import { speciesOf, inCanarias, CANARIAS_BBOX } from './region.js';
 
-export const CANARIAS_BBOX = { latMin: 27.5, latMax: 29.5, lonMin: -18.3, lonMax: -13.3 };
+export { inCanarias, CANARIAS_BBOX };
 export const DEFAULT_LAT = 28.3; // latitud media aproximada de Canarias
-
-export function inCanarias(lat, lon) {
-  const b = CANARIAS_BBOX;
-  return lat >= b.latMin && lat <= b.latMax && lon >= b.lonMin && lon <= b.lonMax;
-}
 
 export function noonElevation(lat, season) {
   const decl = season === 'verano' ? 23.44 : -23.44;
@@ -34,7 +29,7 @@ export function castersAt(design, stageId, excludeId) {
     if (el.kind === 'shade') {
       out.push({ id: el.id, x: el.x, y: el.y, h: el.height || 2, r: (el.width || 2) / 2, label: el.label || 'Sombra', wall: true });
     } else if (el.kind === 'plant') {
-      const sp = getSpecies(el.speciesId) || el.custom;
+      const sp = speciesOf(el, design);
       const s = sizeAt(sp, stageId);
       if (s && sp.lifecycle !== 'anual') out.push({ id: el.id, x: el.x, y: el.y, h: s.h, r: s.w / 2, label: sp.name, plant: true });
     }

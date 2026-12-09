@@ -3,7 +3,7 @@ import { SOURCES } from './data/sources.js';
 import { searchSpecies, getSpecies, customSpecies, LIGHT_LABEL, WATER_LABEL, GROWTH_LABEL, SPECIES } from './data/species.js';
 import { STAGES, sizeAt, adultSize, ASSUMPTIONS, yearsToAdult } from './engine/growth.js';
 import { inCanarias, EXPOSURE_LABEL, WIND_DIRS, WIND_BAND } from './engine/site.js';
-import { recommend, speciesOf, planChecks, DIR_LABEL } from './engine/recommend.js';
+import { recommend, speciesOf, planChecks, DIR_LABEL, evaluateElement, missingData } from './engine/recommend.js';
 import { firstActions, speciesInDesign } from './engine/plan.js';
 import { newDesign, sampleDesigns, listDesigns, saveDesign, loadDesign, deleteDesign, exportJSON, importJSON, uid } from './store.js';
 import { fetchForecast, forecastStatus, VALID_HOURS, dirLabel } from './meteo.js';
@@ -112,6 +112,7 @@ function parcelaHTML() {
   if (loc.mode === 'gps') locText = `Ubicación del móvil: ${fmt(loc.lat, 3)}, ${fmt(loc.lon, 3)} (precisión ±${Math.round(loc.accuracy || 0)} m según el móvil). Es aproximada: corrige a mano si hace falta.`;
   if (loc.mode === 'manual') locText = `Ubicación manual: ${esc(loc.island || '')}${loc.lat != null ? ` · ${fmt(loc.lat, 3)}, ${fmt(loc.lon, 3)}` : ''}${loc.approx ? ' (centro aproximado de la isla)' : ''}`;
   const outside = loc.lat != null && !inCanarias(loc.lat, loc.lon);
+  const site = { vertiente: 'nose', zona: 'nose', altitud: null, ...(d.site || {}) };
   return `
   <section class="card">
     <h2>¿Dónde está?</h2>
@@ -127,6 +128,12 @@ function parcelaHTML() {
     </details>
     <p class="note" id="locText">${locText}</p>
     ${outside ? '<p class="note warn" id="outsideWarn">Fuera de Canarias: esta beta no tiene datos validados para tu zona. Puedes seguir, pero toma los consejos como orientación sin validar.</p>' : ''}
+    <div class="row2">
+      <label>Vertiente de la isla<select id="vertiente">${[['nose', 'No lo sé'], ['norte', 'Norte'], ['sur', 'Sur'], ['este', 'Este'], ['oeste', 'Oeste']].map(([v, l]) => `<option value="${v}" ${site.vertiente === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Zona<select id="zona">${[['nose', 'No lo sé'], ['costa', 'Costa (zona baja)'], ['medianias', 'Medianías'], ['cumbre', 'Cumbre']].map(([v, l]) => `<option value="${v}" ${site.zona === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    </div>
+    <label>Altitud aproximada (m, opcional)<input id="altitud" type="number" min="0" max="3800" step="10" value="${site.altitud ?? ''}" placeholder="Si no la sabes, déjalo vacío"></label>
+    <p class="muted small">Con esto aplicamos los consejos de fuentes canarias (Cabildos, ICIA, Gobierno de Canarias) que dependen del lugar, por ejemplo para mango, papayo o aguacatero.</p>
     <label>¿Hiela alguna vez en tu parcela?
       <select id="frost"><option value="nose" ${d.frost === 'nose' ? 'selected' : ''}>No lo sé</option><option value="no" ${d.frost === 'no' ? 'selected' : ''}>No</option><option value="si" ${d.frost === 'si' ? 'selected' : ''}>Sí</option></select>
     </label>
@@ -163,7 +170,7 @@ function parcelaHTML() {
 
 function elementRow(el) {
   if (el.kind === 'plant') {
-    const sp = speciesOf(el);
+    const sp = speciesOf(el, S.design);
     return `<li><span>${sp?.icon || '❓'} ${esc(sp?.name || '?')}${sp?.unverified ? ' <em class="badge sin_base">sin datos</em>' : ''}</span><button class="link" data-act="focus" data-id="${el.id}">Diseñar con esta</button></li>`;
   }
   if (el.kind === 'shade') return `<li><span>▮ ${esc(el.label || 'Sombra')} · ${fmt(el.height)} m alto</span><button class="link" data-act="select" data-id="${el.id}">Editar</button></li>`;
@@ -227,7 +234,7 @@ function focusPanel(el) {
       <button class="link danger" data-act="remove" data-id="${el.id}">Quitar del plano</button>
     </section>`;
   }
-  const sp = speciesOf(el);
+  const sp = speciesOf(el, S.design);
   return `<section class="card" id="focusPanel">
     <h3>${sp.icon} ${esc(sp.name)} <span class="muted small">${esc(sp.sci || '')}</span></h3>
     ${moveControls(el)}
@@ -247,25 +254,29 @@ function moveControls(el) {
 const KIND_LABEL = { documentada: 'Documentado', inferida: 'Inferido', sin_base: 'Sin base' };
 
 function reasonHTML(r) {
-  const src = (r.sources || []).filter(Boolean).map((id) => srcLink(id, r)).join(' ');
+  const src = (r.sources || []).filter(Boolean).map((x) => srcLink(x)).join(' ');
   return `<li><em class="badge ${r.kind}">${KIND_LABEL[r.kind]}</em> ${r.factor ? `<strong>${esc(r.factor)}:</strong> ` : ''}${esc(r.text)} ${src ? `<span class="src">${src}</span>` : ''}</li>`;
 }
 
-function srcLink(id, ctx) {
+function srcLink(ref) {
+  // ref: id de SOURCES o {id, url} (ficha concreta de una especie)
+  const id = typeof ref === 'object' ? ref.id : ref;
   const s = SOURCES[id];
   if (!s) return '';
-  let url = s.url;
-  if (id === 'ncsu') {
-    const sp = ctx && ctx.spUrl;
-    url = sp || url;
-  }
+  const url = (typeof ref === 'object' && ref.url) || s.url;
   return url ? `<a href="${esc(url)}" target="_blank" rel="noopener" title="${esc(s.title)}">[${esc(s.short)}]</a>` : `<span title="${esc(s.title)}">[${esc(s.short)}]</span>`;
 }
 
-function withSpUrls(reasons, ...sps) {
-  // asocia la URL de la ficha NCSU de la especie a la razón (si es única)
-  const urls = sps.filter((s) => s && s.source && s.source.url).map((s) => s.source.url);
-  return reasons.map((r) => ({ ...r, spUrl: urls[urls.length - 1] }));
+const withSpUrls = (reasons) => reasons;
+
+function speciesSourceLine(sp) {
+  if (!sp.source) return '';
+  const s = SOURCES[sp.source.id];
+  const can = sp.regions?.canarias;
+  const canTxt = can?.validated
+    ? `<em class="badge canarias">Con fuente canaria</em> ${(can.sources || []).map((x) => srcLink(x)).join(' ')}`
+    : 'Sin fuente canaria todavía.';
+  return `Datos generales: ${srcLink(sp.source)} (${esc(s.region)}). ${canTxt}`;
 }
 
 function recHTML(rec, stage) {
@@ -277,7 +288,7 @@ function recHTML(rec, stage) {
     ${ev.issues.length ? `<p class="verdict bad" id="siteVerdict">${ev.issues.some((i) => !i.soft) ? 'Este sitio no le conviene' : 'Sitio aceptable con reparos'}</p>` : `<p class="verdict good" id="siteVerdict">${rec.insufficient ? 'No hay base para valorar este sitio' : 'Este sitio le conviene'}</p>`}
     <ul class="reasons">${withSpUrls(own, A).map(reasonHTML).join('')}</ul>
     ${ev.better ? `<button class="btn small" data-act="moveBetter" data-x="${ev.better.x}" data-y="${ev.better.y}">Mover ${esc(A.name.toLowerCase())} a ese sitio</button>` : ''}
-    ${A.source ? `<p class="muted small">Datos de la especie: ${srcLink('ncsu', { spUrl: A.source.url })} · ${esc(SOURCES.ncsu.region)}. Sin validar todavía en Canarias.</p>` : ''}
+    ${A.source ? `<p class="muted small">${speciesSourceLine(A)}</p>` : ''}
   </section>`;
   if (rec.insufficient) {
     html += `<section class="card" id="noBasis"><h2>Qué puede ir a su lado</h2>
@@ -296,7 +307,7 @@ function recHTML(rec, stage) {
   };
   html += groupHTML('cerca', `Puede ir cerca de ${esc(A.name.toLowerCase())}`, 'good', g.cerca);
   html += groupHTML('mas_tarde', 'Más adelante (aún no)', 'later', g.mas_tarde);
-  html += groupHTML('separar', 'Conviene separar o evitar', 'bad', [...g.evitar, ...g.separar], true, 6);
+  html += groupHTML('separar', 'Conviene separar o evitar', 'bad', [...g.evitar, ...g.separar], true, 50);
   html += groupHTML('sin_base', 'No hay base para recomendar', 'unknown', g.sin_base, false, 50);
   return html;
 }
@@ -318,6 +329,7 @@ function candHTML(r, A, key) {
 function legendHTML() {
   return `<section class="card legend"><h3>Cómo leer los consejos</h3>
     <p><em class="badge documentada">Documentado</em> una fuente estudia esa relación entre las dos plantas (a veces en otro clima: se indica).</p>
+    <p><em class="badge documentada">Canarias</em> si el motivo es «Canarias», viene de una fuente canaria (Cabildos, ICIA, Gobierno de Canarias) y depende de tu vertiente, zona o altitud.</p>
     <p><em class="badge inferida">Inferido</em> lo deducimos comparando altura, luz, agua y espacio que da la ficha de cada planta. Es razonable, no está probado para el par.</p>
     <p><em class="badge sin_base">Sin base</em> faltan datos. No inventamos: te decimos qué observar.</p><p class="muted small">Supuestos de la app: dos plantas están en estratos distintos si la adulta más baja mide 3/4 o menos de la otra; la luz que indicas en un punto vale para unos 4 m a su alrededor; las sombras se calculan a mediodía del solsticio de invierno.</p></section>`;
 }
@@ -331,9 +343,10 @@ function planHTML() {
   const sps = speciesInDesign(d);
   return `
   <section class="card" id="actions"><h2>Tus tres primeras acciones</h2>
-    ${p.focus ? `<p class="muted small">Calculadas para ${esc(speciesOf(p.focus).name.toLowerCase())}, tal como está hoy en el plano.</p>` : ''}
+    ${p.focus ? `<p class="muted small">Calculadas para ${esc(speciesOf(p.focus, S.design).name.toLowerCase())}, tal como está hoy en el plano.</p>` : ''}
     <ol class="actions">${p.actions.map((a) => `<li><strong>${esc(a.title)}</strong><br>${esc(a.text)} ${a.kind ? `<em class="badge ${a.kind}">${KIND_LABEL[a.kind]}</em>` : ''}${(a.sources || []).map((s) => ' ' + srcLink(s)).join('')}</li>`).join('')}</ol>
   </section>
+  ${allPlantsHTML(d)}
   <section class="card" id="later"><h2>Puede esperar · no lo compres todavía</h2>
     <ul>${p.later.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></section>
   ${checks.conflicts.length || checks.items.some((i) => i.issues.length) ? `<section class="card" id="conflicts"><h2>Avisos del plano cuando todo crezca</h2><ul>
@@ -353,6 +366,23 @@ function planHTML() {
   </section>`;
 }
 
+function allPlantsHTML(d) {
+  const plants = d.elements.filter((e) => e.kind === 'plant');
+  if (plants.length < 2) return '';
+  const rows = plants.map((el) => {
+    const ev = evaluateElement(d, el, 'hoy');
+    const sp = ev.species;
+    let v = ['good', 'Buen sitio'];
+    if (missingData(sp).length) v = ['unknown', 'Sin base'];
+    else if (ev.issues.some((i) => !i.soft)) v = ['bad', 'No le conviene'];
+    else if (ev.issues.length) v = ['bad', 'Con reparos'];
+    const why = ev.issues.map((i) => i.text).join(' ');
+    return `<li><span>${sp.icon} <strong>${esc(sp.name)}</strong> <span class="verdict ${v[0]} small">${v[1]}</span></span>${why ? `<br><span class="small">${esc(why)}</span>` : ''}<br><button class="link" data-act="focus" data-id="${el.id}">Diseñar con esta</button></li>`;
+  });
+  return `<section class="card" id="allPlants"><h2>Todas tus plantas, hoy</h2><ul class="elist2">${rows.join('')}</ul>
+    <p class="muted small">Las tres acciones se calculan para la planta seleccionada. Toca «Diseñar con esta» para cambiarla.</p></section>`;
+}
+
 function fichaHTML(sp) {
   if (sp.unverified) return `<div class="ficha"><h3>${sp.icon} ${esc(sp.name)}</h3><p class="verdict unknown">Sin datos verificados en esta beta.</p></div>`;
   const ad = adultSize(sp);
@@ -367,7 +397,8 @@ function fichaHTML(sp) {
       <dt>Ciclo</dt><dd>${sp.lifecycle === 'anual' ? 'Anual / ciclo corto' : 'Perenne'}</dd>
     </dl>
     <ul>${sp.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
-    <p class="muted small">Fuente: ${srcLink('ncsu', { spUrl: sp.source.url })} (${esc(SOURCES.ncsu.region)}). ${ad ? '' : ''}Sin validar en Canarias.</p></div>`;
+    ${(sp.regions?.canarias?.notes || []).length ? `<h4>En Canarias</h4><ul>${sp.regions.canarias.notes.map((n) => `<li>${esc(n.text)} ${srcLink(n.source)}</li>`).join('')}</ul>` : ''}
+    <p class="muted small">${speciesSourceLine(sp)}</p></div>`;
 }
 
 function weatherHTML(st) {
@@ -398,7 +429,7 @@ function sheetHTML() {
   return `<div class="sheet" role="dialog" aria-label="Buscar planta"><div class="sheet-in">
     <div class="sheet-head"><strong>Buscar planta</strong><button class="link" data-act="closeSheet">Cerrar</button></div>
     <input id="spSearch" placeholder="Escribe: limonero, cafeto, papayo…" value="${esc(q)}" autocomplete="off">
-    <ul class="splist">${res.map((s) => `<li><button class="link" data-act="pickSp" data-id="${s.id}">${s.icon} ${esc(s.name)} ${s.unverified ? '<em class="badge sin_base">sin datos</em>' : '<em class="badge inferida">con ficha</em>'}</button></li>`).join('')}</ul>
+    <ul class="splist">${res.map((s) => `<li><button class="link" data-act="pickSp" data-id="${s.id}">${s.icon} ${esc(s.name)} ${s.unverified ? '<em class="badge sin_base">sin datos</em>' : '<em class="badge inferida">con ficha</em>'}${s.regions?.canarias?.validated ? ' <em class="badge canarias">fuente canaria</em>' : ''}</button></li>`).join('')}</ul>
     ${q.trim() ? `<button class="btn" data-act="pickCustom">Añadir «${esc(q.trim())}» sin datos</button>` : ''}
     <p class="muted small">Las plantas «sin datos» se pueden colocar, pero no inventaremos consejos para ellas.</p>
   </div></div>`;
@@ -426,6 +457,12 @@ function bind() {
     touch(); render();
   }));
   $('#designName')?.addEventListener('change', (e) => { S.design.name = e.target.value.trim() || 'Mi parcela'; touch(); render(); });
+  ['vertiente', 'zona'].forEach((k) => $('#' + k)?.addEventListener('change', (e) => { S.design.site = { ...(S.design.site || {}), [k]: e.target.value }; touch(); render(); }));
+  $('#altitud')?.addEventListener('change', (e) => {
+    const v = parseFloat(String(e.target.value).replace(',', '.'));
+    S.design.site = { ...(S.design.site || {}), altitud: Number.isFinite(v) ? v : null };
+    touch(); render();
+  });
   $('#frost')?.addEventListener('change', (e) => { S.design.frost = e.target.value; touch(); render(); });
   $('#island')?.addEventListener('change', (e) => {
     const v = e.target.value;

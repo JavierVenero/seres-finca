@@ -160,8 +160,8 @@ test('dato agronómico desconocido: no inventa', async ({ page }) => {
   // un ser del catálogo antiguo sin datos tampoco inventa
   await page.locator('[data-tab="parcela"]').click();
   await page.getByRole('button', { name: '+ Planta' }).click();
-  await page.locator('#spSearch').fill('mango');
-  await page.locator('[data-act="pickSp"][data-id="mango"]').click();
+  await page.locator('#spSearch').fill('almendro');
+  await page.locator('[data-act="pickSp"][data-id="almendro"]').click();
   await expect(page.locator('#noBasis')).toBeVisible();
 });
 
@@ -190,4 +190,30 @@ test('ejemplos marcados como ficticios y distintos para el mismo limonero', asyn
   // propone un sitio mejor y al aceptarlo se recalcula
   await page.getByRole('button', { name: 'Mover limonero a ese sitio' }).click();
   await expect(page.locator('#siteVerdict')).toHaveText('Este sitio le conviene');
+});
+
+test('capa canaria: el papayo cambia de veredicto según vertiente y zona', async ({ page }) => {
+  await nuevaParcelaConLimonero(page);
+  await page.locator('[data-tab="parcela"]').first().click();
+  await page.locator('#vertiente').selectOption('norte');
+  await page.locator('#zona').selectOption('medianias');
+  await page.locator('[data-tab="diseno"]').first().click();
+  const pap = page.locator('.cand[data-sp="papayo"]');
+  await pap.locator('[data-act="toggleReason"]').click();
+  await expect(pap).toContainText('solo la aconseja en invernadero');
+  await expect(pap.locator('a', { hasText: 'Rodríguez Pastor' }).first()).toHaveAttribute('href', /gobiernodecanarias/);
+  await page.locator('[data-tab="parcela"]').first().click();
+  await page.locator('#vertiente').selectOption('sur');
+  await page.locator('#zona').selectOption('costa');
+  await page.locator('[data-tab="diseno"]').first().click();
+  await expect(pap).toBeVisible();
+  await expect(pap).not.toContainText('solo la aconseja en invernadero');
+});
+
+test('plan con varias plantas muestra el estado de todas', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: /Ejemplo A/ }).click();
+  await page.locator('[data-tab="plan"]').click();
+  await expect(page.locator('#allPlants')).toContainText('Limonero');
+  await expect(page.locator('#allPlants')).toContainText('Olivo');
 });

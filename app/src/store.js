@@ -13,6 +13,7 @@ export function newDesign(name = 'Mi parcela') {
     region: 'canarias',
     location: { mode: 'none' },
     frost: 'nose',
+    site: { vertiente: 'nose', zona: 'nose', altitud: null },
     plot: { width: 12, depth: 10 },
     windFrom: [],
     elements: [],
@@ -28,6 +29,7 @@ export function sampleDesigns() {
   a.isSample = true;
   a.location = { mode: 'manual', island: 'Ficticia (datos de ejemplo)', lat: 28.3, lon: -15.6, approx: true };
   a.frost = 'no';
+  a.site = { vertiente: 'norte', zona: 'medianias', altitud: 450 };
   a.plot = { width: 20, depth: 14 };
   a.windFrom = ['NE'];
   a.elements = [
@@ -42,6 +44,7 @@ export function sampleDesigns() {
   b.isSample = true;
   b.location = { mode: 'manual', island: 'Ficticia (datos de ejemplo)', lat: 28.3, lon: -15.6, approx: true };
   b.frost = 'no';
+  b.site = { vertiente: 'sur', zona: 'costa', altitud: 60 };
   b.plot = { width: 10, depth: 8 };
   b.windFrom = [];
   b.elements = [
@@ -91,7 +94,8 @@ export function lastDesignId() {
 }
 
 function migrate(d) {
-  return { ...newDesign(), ...d, plot: { ...newDesign().plot, ...(d.plot || {}) } };
+  const base = newDesign();
+  return { ...base, ...d, plot: { ...base.plot, ...(d.plot || {}) }, site: { ...base.site, ...(d.site || {}) } };
 }
 
 export function exportJSON(d) {

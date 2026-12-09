@@ -39,7 +39,7 @@ export function planSVG(design, stageId, opts = {}) {
     let h; let r; let wall = false;
     if (el.kind === 'shade') { h = el.height || 2; r = (el.width || 2) / 2; wall = true; }
     else if (el.kind === 'plant') {
-      const sp = speciesOf(el);
+      const sp = speciesOf(el, design);
       const s = sizeAt(sp, stageId);
       if (!s || sp.lifecycle === 'anual') continue;
       h = s.h; r = s.w / 2;
@@ -59,7 +59,7 @@ export function planSVG(design, stageId, opts = {}) {
     } else if (el.kind === 'water') {
       parts.push(`<g ${common}><circle cx="${el.x}" cy="${Y(el.y)}" r="${Math.max(0.4, (el.width || 1) / 2)}" class="water-body"/><text x="${el.x}" y="${Y(el.y) + fs * 0.35}" font-size="${fs}" class="ico">💧</text></g>`);
     } else if (el.kind === 'plant') {
-      const sp = speciesOf(el);
+      const sp = speciesOf(el, design);
       const s = sizeAt(sp, stageId);
       const ad = adultSize(sp);
       const r = s ? s.w / 2 : 0.4;
@@ -89,7 +89,7 @@ export function profileSVG(design, stageId) {
   for (const el of design.elements) {
     if (el.kind === 'shade') { items.push({ el, h: el.height || 2, w: 0.4, wall: true, label: el.label || 'Sombra' }); maxH = Math.max(maxH, el.height || 2); }
     if (el.kind === 'plant') {
-      const sp = speciesOf(el);
+      const sp = speciesOf(el, design);
       const s = sizeAt(sp, stageId);
       items.push({ el, sp, h: s ? s.h : null, w: s ? s.w : null, label: sp?.name || '?', icon: sp?.icon || '❓' });
       if (s) maxH = Math.max(maxH, s.h);

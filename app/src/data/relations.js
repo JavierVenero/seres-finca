@@ -19,6 +19,10 @@ export const DOCUMENTED = [
     a: 'judia', b: 'calabacin', effect: 'positiva', source: 'fonteyne2023',
     text: 'Judía y calabaza forman parte de la milpa junto al maíz.',
   },
+  ...['aguacatero', 'mango', 'papayo', 'naranjero'].map((tree) => ({
+    a: tree, b: 'cafeto', effect: 'positiva', source: 'cabildoGcCafe2022', region: 'canarias',
+    text: 'En el valle de Agaete (Gran Canaria) el café crece desde hace más de 150 años a la sombra de aguacates, mangos, papayas y naranjos. Es una práctica local observada, no un ensayo controlado.',
+  })),
 ];
 
 export function documentedBetween(idA, idB) {

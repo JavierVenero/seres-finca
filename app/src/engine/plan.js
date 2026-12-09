@@ -75,7 +75,7 @@ export function firstActions(design) {
 export function speciesInDesign(design) {
   const seen = new Map();
   design.elements.filter((e) => e.kind === 'plant').forEach((e) => {
-    const sp = speciesOf(e);
+    const sp = speciesOf(e, design);
     if (sp) seen.set(sp.id, sp);
   });
   return [...seen.values()];
