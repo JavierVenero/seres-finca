@@ -5,10 +5,15 @@ import { STAGES, sizeAt, adultSize, ASSUMPTIONS, yearsToAdult } from './engine/g
 import { inCanarias, EXPOSURE_LABEL, WIND_DIRS, WIND_BAND } from './engine/site.js';
 import { recommend, speciesOf, planChecks, DIR_LABEL, evaluateElement, missingData } from './engine/recommend.js';
 import { firstActions, speciesInDesign } from './engine/plan.js';
-import { newDesign, sampleDesigns, listDesigns, saveDesign, loadDesign, deleteDesign, exportJSON, importJSON, uid } from './store.js';
-import { fetchForecast, forecastStatus, VALID_HOURS, dirLabel } from './meteo.js';
+import { newDesign, sampleDesigns, listDesigns, saveDesign, loadDesign, deleteDesign, exportJSON, importJSON, uid, lastDesignId, setLast } from './store.js';
+import { exampleFarm, EXAMPLE_ID } from './example.js';
+import { savePhotoFile, deleteBlob, forgetURL, hydrate, friendlyError } from './photos.js';
+import { buildBackup, parseBackup, restoreBackup } from './backup.js';
+import { isoDate, addDays, liveElements, tparse, tkey, placeName, OBS_TAGS, ACTION_LABEL } from './journal.js';
+import { fincaHTML, placeHTML, compareHTML, diaryHTML, noteSheetHTML, coverSheetHTML, photoViewHTML, masHTML } from './ui/farm.js';
+import { fetchForecast } from './meteo.js';
 import { planSVG, profileSVG } from './ui/svg.js';
-import { esc, fmt, timeLabel, download } from './ui/util.js';
+import { esc, fmt, timeLabel, download, srcLink } from './ui/util.js';
 import { energyView, bindEnergy } from './ui/energy.js';
 import { applyDerived, fetchElevation, elevationUrl, MEDIANIAS } from './engine/locate.js';
 
@@ -19,7 +24,17 @@ const ISLANDS = {
 
 const S = {
   design: null,
-  tab: 'parcela',
+  tab: 'finca',
+  place: null, // {type,id} en la pestaña «lugar»
+  compare: null, // {t, a, b}
+  diaryF: {}, // filtro del diario
+  note: null, // hoja «Anotar algo»
+  noteFiles: [], // {file, url}
+  coverFor: null, // lugar al que se elige portada
+  photoView: null,
+  mode: 'hoy', // hoy | ysi | antes (en Diseño)
+  antesDate: null,
+  trialOf: null, // {design, dirty} mientras se prueba «¿Y si…?»
   dirty: false,
   sheet: null, // {type:'species', target:'add'|'focus'}
   openReason: new Set(),
@@ -28,6 +43,9 @@ const S = {
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
+// Vista viva del diseño: sin elementos quitados (o como era en la fecha de «Antes»).
+const V = () => ({ ...S.design, elements: liveElements(S.design, S.mode === 'antes' ? S.antesDate : null) });
+const R = () => (S.trialOf ? { ...S.trialOf.design, elements: liveElements(S.trialOf.design) } : V());
 const app = () => $('#app');
 
 function setMsg(text, kind = 'info') {
@@ -47,63 +65,86 @@ function touch() {
 }
 
 // ---------- Render raíz ----------
+const NAV = [['finca', 'Mi finca', '🏡'], ['diseno', 'Diseño', '🌳'], ['diario', 'Diario', '📔'], ['plan', 'Plan', '✅'], ['mas', 'Más', '☰']];
+const NAV_OF = { lugar: 'finca', comparar: 'finca', parcela: 'mas', energia: 'mas' };
+
 function render() {
-  if (!S.design) return renderHome();
+  if (!S.design) { renderHome(); hydrate(app()); return; }
   const d = S.design;
+  const trial = !!S.trialOf;
+  const navOn = NAV_OF[S.tab] || S.tab;
   app().innerHTML = `
     <header class="top">
       <div class="top-row">
-        <button class="link" data-act="home" aria-label="Inicio">☰</button>
-        <input class="name" id="designName" value="${esc(d.name)}" aria-label="Nombre del diseño" />
-        <button class="btn small ${S.dirty ? 'primary' : ''}" data-act="save" id="saveBtn">${S.dirty ? 'Guardar' : 'Guardado'}</button>
+        <button class="link" data-act="home" aria-label="Mis fincas">☰</button>
+        <input class="name" id="designName" value="${esc(d.name)}" aria-label="Nombre de la finca" ${trial ? 'disabled' : ''}/>
+        ${trial ? '<span class="trial-pill">Modo prueba</span>' : `<button class="btn small ${S.dirty ? 'primary' : ''}" data-act="save" id="saveBtn">${S.dirty ? 'Guardar' : 'Guardado'}</button>`}
       </div>
       ${d.isSample ? '<div class="sample-banner">EJEMPLO FICTICIO · no es una parcela real. Puedes tocarlo todo; para conservarlo se guardará como copia tuya.</div>' : ''}
-      <div class="status-row"><span id="netState">${navigator.onLine ? '' : '⚠ Sin conexión · trabajas con lo guardado'}</span>${d.savedAt ? `<span>Guardado: ${timeLabel(d.savedAt)}</span>` : '<span>Sin guardar</span>'}</div>
+      <div class="status-row"><span id="netState">${navigator.onLine ? '' : '⚠ Sin conexión · trabajas con lo guardado'}</span>${trial ? '<span>Nada de esta prueba se guarda</span>' : d.savedAt ? `<span>Guardado: ${timeLabel(d.savedAt)}</span>` : '<span>Sin guardar</span>'}</div>
     </header>
     <main id="view">${viewHTML()}</main>
+    ${!trial && !S.note && !S.sheet && ['finca', 'lugar', 'diario', 'diseno', 'plan', 'comparar'].includes(S.tab) ? '<button class="fab" data-act="noteOpen" id="fab">✎ Anotar algo</button>' : ''}
     <nav class="tabs">
-      ${[['parcela', '1 · Parcela'], ['diseno', '2 · Diseño'], ['plan', '3 · Plan'], ['energia', '4 · Agua y energía']]
-        .map(([id, l]) => `<button data-tab="${id}" class="${S.tab === id ? 'on' : ''}">${l}</button>`).join('')}
+      ${NAV.map(([id, l, ic]) => `<button data-tab="${id}" class="${navOn === id ? 'on' : ''}"><span aria-hidden="true">${ic}</span>${l}</button>`).join('')}
     </nav>
     ${S.sheet ? sheetHTML() : ''}
+    ${S.note ? noteSheetHTML(R(), S.note, S.noteFiles.map((f) => f.url)) : ''}
+    ${S.coverFor ? coverSheetHTML(R(), S.coverFor) : ''}
+    ${S.photoView ? photoViewHTML(R(), S.photoView) : ''}
     <div id="toast" class="toast"></div>`;
   bind();
+  hydrate(app());
+  if (S.tab === 'mas') storageInfo();
+}
+
+async function storageInfo() {
+  const box = $('#storageInfo');
+  if (!box) return;
+  try {
+    const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
+    const persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false;
+    const mb = (x) => (x / 1048576).toLocaleString('es-ES', { maximumFractionDigits: 1 });
+    box.textContent = est ? `Espacio usado por la app: ${mb(est.usage || 0)} MB de ${mb(est.quota || 0)} MB disponibles para este navegador.${persisted ? ' El navegador ha aceptado no borrar estos datos por su cuenta.' : ''}` : 'Este navegador no informa del espacio disponible.';
+  } catch {
+    box.textContent = 'Este navegador no informa del espacio disponible.';
+  }
 }
 
 function viewHTML() {
-  if (S.tab === 'parcela') return parcelaHTML();
+  if (S.tab === 'finca') return fincaHTML(R());
+  if (S.tab === 'lugar') return placeHTML(R(), S.place);
+  if (S.tab === 'comparar') return compareHTML(R(), S.compare);
+  if (S.tab === 'diario') return diaryHTML(R(), S.diaryF);
+  if (S.tab === 'mas') return masHTML(S.design);
+  if (S.tab === 'parcela') return '<div class="place-top"><button class="link" data-tab="mas">← Más</button></div>' + parcelaHTML();
   if (S.tab === 'diseno') return disenoHTML();
   if (S.tab === 'plan') return planHTML();
-  if (S.tab === 'energia') return energyView(S.design);
+  if (S.tab === 'energia') return '<div class="place-top"><button class="link" data-tab="mas">← Más</button></div>' + energyView(R());
   return '';
 }
 
-// ---------- Inicio ----------
+// ---------- Mis fincas ----------
 function renderHome() {
   const saved = listDesigns();
   app().innerHTML = `
     <main class="home">
-      <h1>Finca Viva <small>nombre de trabajo · beta</small></h1>
-      <p class="lead">«No sé de campo. Dime qué plantar primero, dónde, qué puede crecer a su lado, qué cambiará con los años y qué no necesito comprar todavía.»</p>
-      <p class="scope">Datos pensados para <strong>Canarias</strong>. Fuera de Canarias la app funciona, pero sus consejos no están validados.</p>
-      <button class="btn primary big" data-act="new">Diseñar mi parcela</button>
+      <h1 class="brand">Finca Viva <small>beta · diseño sintrópico y diario de tu finca</small></h1>
+      <p class="scope">Datos pensados para <strong>Canarias</strong>. Fuera de Canarias puedes diseñar y llevar el diario, pero los consejos no están validados.</p>
+      <button class="btn primary big" data-act="new">Nueva finca</button>
       <div class="card">
-        <h2>Ver un ejemplo</h2>
+        <h2>Mis fincas</h2>
+        ${saved.length ? saved.map((x) => `<div class="saved"><button class="link" data-act="open" data-id="${x.id}">${x.cover ? `<img data-photo="${esc(x.cover)}" class="mini" alt="">` : '🏡'} ${esc(x.name)}${x.isExample ? ' <em class="badge sin_base">ficticia</em>' : ''}</button><span class="muted small">${timeLabel(x.savedAt)}</span><button class="link danger" data-act="del" data-id="${x.id}" aria-label="Borrar ${esc(x.name)}">Borrar</button></div>`).join('') : '<p class="muted">Aún no hay ninguna. Se guardan solo en este dispositivo.</p>'}
+        ${saved.some((x) => x.id === EXAMPLE_ID) ? '' : '<button class="btn small" data-act="example">Abrir la finca de ejemplo</button>'}
+        <label class="btn ghost">Restaurar copia de seguridad o diseño (.json)<input type="file" accept="application/json,.json" id="importFile" hidden></label>
+      </div>
+      <div class="card">
+        <h2>Comparar dos terrenos</h2>
         <p class="muted">Dos parcelas ficticias con el mismo limonero: verás que el consejo cambia según el terreno.</p>
         <button class="btn" data-act="sample" data-id="sample_a">Ejemplo A · ladera abierta con viento</button>
         <button class="btn" data-act="sample" data-id="sample_b">Ejemplo B · rincón tras un muro</button>
       </div>
-      <div class="card">
-        <h2>Mis diseños guardados</h2>
-        ${saved.length ? saved.map((x) => `<div class="saved"><button class="link" data-act="open" data-id="${x.id}">${esc(x.name)}</button><span class="muted">${timeLabel(x.savedAt)}</span><button class="link danger" data-act="del" data-id="${x.id}" aria-label="Borrar ${esc(x.name)}">Borrar</button></div>`).join('') : '<p class="muted">Aún no hay ninguno. Se guardan solo en este dispositivo.</p>'}
-        <label class="btn ghost">Abrir un diseño exportado (.json)<input type="file" accept="application/json,.json" id="importFile" hidden></label>
-      </div>
-      <details class="card" id="offlineInfo"><summary><strong>¿Funciona sin conexión?</strong></summary>
-        <p>Sí, después de abrirla una vez con conexión. Sin red funcionan: crear y editar diseños, el plano y el perfil, las recomendaciones, el plan, las fichas, guardar, exportar, y fijar la ubicación con el GPS.</p>
-        <p>Necesitan red: consultar la altitud del terreno, pedir la previsión del tiempo y abrir los enlaces a fuentes y buscadores.</p>
-        <p class="muted small">Para tenerla como una app: en Android, menú del navegador → «Instalar aplicación»; en iPhone, Compartir → «Añadir a pantalla de inicio».</p>
-      </details>
-      <p class="muted small">Sin cuentas, sin analítica. Tus datos se quedan en este navegador salvo que tú pidas la previsión del tiempo (te avisamos antes).</p>
+      <p class="muted small">Sin cuentas, sin analítica. Tus datos y tus fotos se quedan en este navegador salvo que tú pidas la previsión del tiempo (te avisamos antes).</p>
     </main>
     <div id="toast" class="toast"></div>`;
   app().querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', onAct));
@@ -176,7 +217,7 @@ function parcelaHTML() {
       <button class="btn" data-act="addShade">+ Sombra</button>
       <button class="btn" data-act="addWater">+ Agua</button>
     </div>
-    <ul class="elist">${d.elements.map(elementRow).join('') || '<li class="muted">Nada todavía.</li>'}</ul>
+    <ul class="elist">${liveElements(d).map(elementRow).join('') || '<li class="muted">Nada todavía.</li>'}</ul>
     <p class="muted small">Identificar por foto no está en esta beta: no hemos encontrado una fuente autorizada que funcione sin clave y sin enviar tu foto a un tercero. Usa el buscador.</p>
   </section>
   <button class="btn primary big" data-tab="diseno">Ver el diseño →</button>`;
@@ -203,13 +244,24 @@ function elementRow(el) {
 }
 
 // ---------- 2. Diseño ----------
+function modeBarHTML() {
+  const modes = [['hoy', 'Hoy'], ['ysi', '¿Y si…?'], ['antes', 'Antes']];
+  let extra = '';
+  if (S.mode === 'ysi') extra = `<div class="note trial" id="trialBanner"><strong>Modo prueba.</strong> Mueve, añade o quita lo que quieras: el plan real y el diario no cambian. Si sales de Diseño, la prueba se descarta.
+    <div class="row2"><button class="btn small" data-act="trialDiscard">Descartar prueba</button><button class="btn small primary" data-act="trialApply">Aplicar al plan real</button></div></div>`;
+  if (S.mode === 'antes') extra = `<div class="note" id="antesBanner"><label>Ver el plano como estaba el<input type="date" id="antesDate" value="${S.antesDate}" max="${isoDate()}"></label>
+    <span class="small">Según las fechas en que añadiste o quitaste cada elemento. Lo que no tiene fecha se muestra siempre. Solo lectura.</span></div>`;
+  return `<div class="seg modebar" role="tablist" aria-label="Modo">${modes.map(([id, l]) => `<button data-mode="${id}" class="${S.mode === id ? 'on' : ''}" role="tab" aria-selected="${S.mode === id}">${l}</button>`).join('')}</div>${extra}`;
+}
+
 function disenoHTML() {
-  const d = S.design;
-  const focus = d.elements.find((e) => e.id === d.focusId);
+  const d = V();
+  const antes = S.mode === 'antes';
+  const focus = antes ? null : d.elements.find((e) => e.id === d.focusId);
   const stage = d.stage || 'hoy';
   const rec = focus && focus.kind === 'plant' ? recommend(d, focus.id, stage) : null;
   const preview = S.preview;
-  return `
+  return `${modeBarHTML()}
   <div class="stagebar" role="tablist" aria-label="Etapa">
     ${STAGES.map((s) => `<button data-stage="${s.id}" class="${stage === s.id ? 'on' : ''}" role="tab" aria-selected="${stage === s.id}">${s.label}</button>`).join('')}
   </div>
@@ -217,7 +269,8 @@ function disenoHTML() {
   ${rec ? summaryHTML(rec, stage) : ''}
   <div class="planwrap" id="planWrap">${planSVG(d, stage, { preview, suggestions: suggestionsOf(rec) })}</div>
   ${rec && !rec.insufficient ? '<p class="muted small">Círculos naranjas en el plano: huecos sugeridos para vecinos (discontinuo = más adelante). Tócalos para plantarlos ahí.</p>' : ''}
-  ${focus ? focusPanel(focus) : '<p class="note">Toca una planta del plano o añade una desde «Parcela».</p>'}
+  ${antes ? '' : focus ? focusPanel(focus) : '<p class="note">Toca una planta del plano o añade una con el botón de abajo.</p>'}
+  ${antes ? '' : '<div class="row3"><button class="btn" data-act="addPlant">+ Planta</button><button class="btn" data-act="addShade">+ Sombra</button><button class="btn" data-act="addWater">+ Agua</button></div>'}
   <details class="card" ${S.profileOpen === false ? '' : 'open'} id="profileBox"><summary><strong>Perfil (de sur a norte)</strong></summary>${profileSVG(d, stage)}
     <p class="muted small">Tamaños intermedios: ${Object.entries(ASSUMPTIONS.yearsToAdult).map(([k, v]) => `${GROWTH_LABEL[k].toLowerCase()} ≈ ${v} años hasta adulto`).join(', ')}; plantón de ${fmt(ASSUMPTIONS.seedlingHeight)} m. Son <strong>supuestos de la app</strong>, no datos de fuente. Los tamaños adultos sí vienen de la fuente.</p>
   </details>
@@ -260,8 +313,14 @@ function focusPanel(el) {
     </section>`;
   }
   const sp = speciesOf(el, S.design);
+  const obs = el.obs ? Object.entries(el.obs).map(([f, jid]) => {
+    const j = (S.design.journal || []).find((x) => x.id === jid);
+    return j ? `${f === 'exposure' ? 'La luz' : 'El viento'} de este punto viene de tu observación del ${new Date(j.date + 'T12:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}${j.note ? ` («${esc(j.note)}»)` : ''}, no del cálculo.` : '';
+  }).filter(Boolean).join(' ') : '';
   return `<section class="card" id="focusPanel">
     <h3>${sp.icon} ${esc(sp.name)} <span class="muted small">${esc(sp.sci || '')}</span></h3>
+    ${S.trialOf ? '' : `<button class="link" data-act="openPlace" data-t="el:${el.id}">Ficha, fotos y diario de este ser →</button>`}
+    ${obs ? `<p class="note good small" id="obsApplied">${obs}</p>` : ''}
     ${moveControls(el)}
     <div class="row2">
       <label>Luz en este punto<select id="exposure">${Object.entries(EXPOSURE_LABEL).map(([k, v]) => `<option value="${k}" ${(el.exposure || 'auto') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
@@ -281,15 +340,6 @@ const KIND_LABEL = { documentada: 'Documentado', inferida: 'Inferido', sin_base:
 function reasonHTML(r) {
   const src = (r.sources || []).filter(Boolean).map((x) => srcLink(x)).join(' ');
   return `<li><em class="badge ${r.kind}">${KIND_LABEL[r.kind]}</em> ${r.factor ? `<strong>${esc(r.factor)}:</strong> ` : ''}${esc(r.text)} ${src ? `<span class="src">${src}</span>` : ''}</li>`;
-}
-
-function srcLink(ref) {
-  // ref: id de SOURCES o {id, url} (ficha concreta de una especie)
-  const id = typeof ref === 'object' ? ref.id : ref;
-  const s = SOURCES[id];
-  if (!s) return '';
-  const url = (typeof ref === 'object' && ref.url) || s.url;
-  return url ? `<a href="${esc(url)}" target="_blank" rel="noopener" title="${esc(s.title)}">[${esc(s.short)}]</a>` : `<span title="${esc(s.title)}">[${esc(s.short)}]</span>`;
 }
 
 const withSpUrls = (reasons) => reasons;
@@ -361,10 +411,9 @@ function legendHTML() {
 
 // ---------- 3. Plan ----------
 function planHTML() {
-  const d = S.design;
+  const d = R();
   const p = firstActions(d);
   const checks = planChecks(d, 'adulto');
-  const fst = forecastStatus(d.forecast);
   const sps = speciesInDesign(d);
   return `
   <section class="card" id="actions"><h2>Tus tres primeras acciones</h2>
@@ -382,10 +431,9 @@ function planHTML() {
     <p class="muted">Se guarda en este dispositivo y funciona sin conexión. Exportar crea un archivo que puedes abrir en otro móvil.</p>
     <div class="row3"><button class="btn primary" data-act="save">Guardar</button><button class="btn" data-act="export">Exportar (.json)</button><button class="btn" data-act="print">Imprimir / PDF</button></div>
   </section>
-  <section class="card" id="weather"><h2>Tiempo de esta semana</h2>${weatherHTML(fst)}</section>
   <section class="card"><h2>Clima para planificar</h2>
     <p>La previsión sirve para decidir <em>cuándo</em> regar o plantar esta semana. Para decidir <em>qué</em> plantar cuenta el clima de muchos años en tu zona (normales climatológicas), y el microclima que observes tú.</p>
-    <p>Esta beta no calcula el clima de tu parcela. Consulta ${srcLink('aemetAtlas')} y responde en «Parcela» si hiela.</p></section>
+    <p>Esta beta no calcula el clima de tu parcela. Consulta ${srcLink('aemetAtlas')} y responde en Más → Terreno si hiela. La previsión de la semana está en «Mi finca».</p></section>
   <section class="card" id="fichas"><h2>Fichas de tus plantas</h2>
     ${sps.map(fichaHTML).join('') || '<p class="muted">Añade plantas al plano.</p>'}
   </section>`;
@@ -426,29 +474,6 @@ function fichaHTML(sp) {
     <p class="muted small">${speciesSourceLine(sp)}</p></div>`;
 }
 
-function weatherHTML(st) {
-  const d = S.design;
-  const loc = d.location || {};
-  const hasLoc = loc.lat != null && !d.isSample && !String(loc.island || '').startsWith('Ficticia');
-  if (d.isSample || String(loc.island || '').startsWith('Ficticia')) return '<p class="muted" id="fcState">Parcela de ejemplo ficticia: no pedimos previsión para un lugar inventado. En tu propio diseño sí podrás.</p>';
-  const btn = hasLoc && !navigator.onLine
-    ? '<p class="note warn" id="needsNet-fc">Pedir o actualizar la previsión necesita conexión. Lo demás de la app funciona sin red.</p>'
-    : hasLoc
-    ? `<button class="btn" data-act="forecast">${st.state === 'none' ? 'Pedir previsión' : 'Actualizar previsión'}</button>
-       <p class="muted small">Al pulsar, se envían coordenadas redondeadas (~1 km: ${fmt(loc.lat, 2)}, ${fmt(loc.lon, 2)}) a ${srcLink('openmeteo')}. Nada más.</p>`
-    : '<p class="muted">Indica una ubicación o una isla en «Parcela» para poder pedir la previsión.</p>';
-  if (st.state === 'none') return `<p class="muted" id="fcState">No hay previsión guardada.</p>${btn}`;
-  const f = d.forecast;
-  const head = `<p class="muted small">Lugar: ${esc(f.placeLabel || '')} (${fmt(f.lat, 2)}, ${fmt(f.lon, 2)}${f.elevation != null ? `, ${Math.round(f.elevation)} m de altitud del modelo` : ''}) · Descargada: ${timeLabel(f.fetchedAt)} · Fuente: ${srcLink('openmeteo')}</p>`;
-  if (st.state === 'stale') {
-    return `<p class="verdict bad" id="fcState">Previsión caducada: se descargó hace ${Math.round(st.ageH)} h (la damos por válida ${VALID_HOURS} h). No la uses para decidir.</p>${head}${btn}`;
-  }
-  return `<p class="verdict good" id="fcState">Vigente · actualizada hace ${st.ageH < 1 ? 'menos de 1' : Math.round(st.ageH)} h</p>${head}
-    <table class="fc"><thead><tr><th>Día</th><th>Mín/máx</th><th>Lluvia</th><th>Viento máx (rachas)</th></tr></thead><tbody>
-    ${st.days.map((x) => `<tr><td>${new Date(x.date + 'T12:00').toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })}</td><td>${fmt(x.tmin, 0)}° / ${fmt(x.tmax, 0)}°</td><td>${fmt(x.rain)} mm</td><td>${fmt(x.wind, 0)} (${fmt(x.gust, 0)}) km/h ${dirLabel(x.dir)}</td></tr>`).join('')}
-    </tbody></table><p class="muted small">Modelo a escala de kilómetros: no ve el microclima de tu parcela.</p>${btn}`;
-}
-
 // ---------- Hoja de búsqueda de especies ----------
 function sheetHTML() {
   const q = S.sheet.q || '';
@@ -466,7 +491,76 @@ function sheetHTML() {
 function bind() {
   const root = app();
   root.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', onAct));
-  root.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { S.tab = b.dataset.tab; S.preview = null; render(); window.scrollTo(0, 0); }));
+  root.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => {
+    const to = b.dataset.tab;
+    if (to !== 'diseno') { if (S.trialOf) exitTrial(false); S.mode = 'hoy'; }
+    if (to === 'diario' && S.tab === 'lugar' && S.place) S.diaryF = { t: S.place };
+    S.tab = to; S.preview = null; render(); window.scrollTo(0, 0);
+  }));
+  root.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+    const m = b.dataset.mode;
+    if (m === S.mode) return;
+    if (S.trialOf) exitTrial(false);
+    if (m === 'ysi') enterTrial();
+    else S.mode = m;
+    if (m === 'antes' && !S.antesDate) S.antesDate = addDays(isoDate(), -30);
+    render();
+  }));
+  $('#antesDate')?.addEventListener('change', (e) => { S.antesDate = e.target.value || isoDate(); render(); });
+  // hoja «Anotar algo»: guardar lo escrito antes de cada re-render
+  const keepNote = () => { if (!S.note) return; S.note.note = $('#nNote')?.value ?? S.note.note; S.note.date = $('#nDate')?.value || S.note.date; };
+  $('#nPlace')?.addEventListener('change', (e) => { keepNote(); S.note.target = tparse(e.target.value); S.note.obs = null; render(); });
+  $('#nDate')?.addEventListener('change', (e) => {
+    keepNote();
+    if (!S.note.kindTouched) S.note.kind = e.target.value > isoDate() ? 'pendiente' : (S.note.action === 'observe' ? 'observado' : 'hecho');
+    render();
+  });
+  root.querySelectorAll('[data-nact]').forEach((b) => b.addEventListener('click', () => {
+    keepNote();
+    const a = b.dataset.nact;
+    S.note.action = S.note.action === a ? null : a;
+    if (!S.note.kindTouched) S.note.kind = S.note.date > isoDate() ? 'pendiente' : (S.note.action === 'observe' ? 'observado' : 'hecho');
+    render();
+  }));
+  root.querySelectorAll('[data-nkind]').forEach((b) => b.addEventListener('click', () => { keepNote(); S.note.kind = b.dataset.nkind; S.note.kindTouched = true; render(); }));
+  root.querySelectorAll('[data-nobs]').forEach((b) => b.addEventListener('click', () => { keepNote(); S.note.obs = S.note.obs === b.dataset.nobs ? null : b.dataset.nobs; render(); }));
+  $('#nFile')?.addEventListener('change', (e) => {
+    keepNote();
+    [...e.target.files].forEach((file) => S.noteFiles.push({ file, url: URL.createObjectURL(file) }));
+    S.note.err = null;
+    render();
+  });
+  $('#coverFile')?.addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const t = S.coverFor;
+    const id = uid('p');
+    try {
+      await savePhotoFile(file, id);
+    } catch (err) { setMsg(friendlyError(err), 'warn'); return; }
+    S.design.photos.push({ id, takenAt: isoDate(), target: t, note: '' });
+    setCover(t, id);
+    S.coverFor = null;
+    persist('Portada cambiada.');
+  });
+  $('#placeName')?.addEventListener('change', (e) => {
+    const t = tparse(e.target.dataset.t);
+    const o = (t.type === 'zone' ? S.design.zones : S.design.nests).find((x) => x.id === t.id);
+    const v = e.target.value.trim();
+    if (o && v) { o.name = v; persist('Nombre cambiado.'); }
+  });
+  $('#adoptEl')?.addEventListener('change', (e) => {
+    const el = S.design.elements.find((x) => x.id === e.target.value);
+    if (el) { el.nestId = e.target.dataset.nest; persist('Añadido a este nido.'); }
+  });
+  $('#elNest')?.addEventListener('change', (e) => {
+    const el = S.design.elements.find((x) => x.id === e.target.dataset.el);
+    if (el) { if (e.target.value) el.nestId = e.target.value; else delete el.nestId; persist('Nido cambiado.'); }
+  });
+  $('#dPlace')?.addEventListener('change', (e) => { S.diaryF = { ...S.diaryF, t: tparse(e.target.value) }; render(); });
+  root.querySelectorAll('[data-dkind]').forEach((b) => b.addEventListener('click', () => { S.diaryF = { ...S.diaryF, kind: b.dataset.dkind || null }; render(); }));
+  ['cmpA', 'cmpB'].forEach((id) => $('#' + id)?.addEventListener('change', (e) => { S.compare[id === 'cmpA' ? 'a' : 'b'] = e.target.value; render(); }));
+  $('#backupFile')?.addEventListener('change', onRestore);
   root.querySelectorAll('[data-stage]').forEach((b) => b.addEventListener('click', () => { S.design.stage = b.dataset.stage; touch(); render(); }));
   root.querySelectorAll('[data-wind]').forEach((b) => b.addEventListener('click', () => {
     const w = b.dataset.wind;
@@ -540,9 +634,20 @@ function focusEl() {
 
 const clamp = (v, a, b) => Math.round(Math.min(b, Math.max(a, v)) * 10) / 10;
 
+// Si una planta nueva cae cerca (≤ 2,5 m) de un ser que ya está en un nido, va a ese nido. Supuesto de la app.
+function nestNear(x, y) {
+  let best = null;
+  liveElements(S.design).forEach((e) => {
+    if (!e.nestId) return;
+    const dd = Math.hypot(e.x - x, e.y - y);
+    if (dd <= 2.5 && (!best || dd < best.dd)) best = { dd, nestId: e.nestId };
+  });
+  return best ? best.nestId : undefined;
+}
+
 function bindPlanDrag() {
   const svg = $('#planSvg');
-  if (!svg) return;
+  if (!svg || S.mode === 'antes') return;
   let drag = null;
   const toPlot = (ev) => {
     const pt = svg.createSVGPoint();
@@ -555,7 +660,7 @@ function bindPlanDrag() {
     if (sg) {
       ev.preventDefault();
       const sp = getSpecies(sg.dataset.sug);
-      S.design.elements.push({ id: uid('e'), kind: 'plant', speciesId: sp.id, x: +sg.dataset.x, y: +sg.dataset.y, exposure: 'auto', wind: 'auto' });
+      S.design.elements.push({ id: uid('e'), kind: 'plant', speciesId: sp.id, x: +sg.dataset.x, y: +sg.dataset.y, exposure: 'auto', wind: 'auto', addedAt: isoDate(), nestId: nestNear(+sg.dataset.x, +sg.dataset.y) });
       touch(); setMsg(`${sp.name} plantado en el hueco sugerido.`); render();
       return;
     }
@@ -595,10 +700,12 @@ async function onAct(ev) {
   const d = S.design;
   switch (act) {
     case 'home':
-      if (S.dirty && !d.isSample && !window.confirm('Tienes cambios sin guardar. ¿Salir igualmente?')) return;
-      S.design = null; S.dirty = false; render(); break;
+      if (S.trialOf) exitTrial(false);
+      if (S.dirty && !S.design.isSample && !window.confirm('Tienes cambios sin guardar. ¿Salir igualmente?')) return;
+      S.design = null; S.dirty = false; S.mode = 'hoy'; render(); break;
     case 'new':
-      S.design = newDesign(); S.tab = 'parcela'; S.dirty = true; S.geo = null; S.unlockLoc = false; render(); break;
+      S.design = newDesign('Mi finca'); S.tab = 'finca'; S.dirty = true; S.geo = null; S.unlockLoc = false; S.mode = 'hoy'; render(); break;
+    case 'example': openExample(); break;
     case 'sample': {
       S.design = structuredClone(sampleDesigns().find((x) => x.id === b.dataset.id));
       S.tab = 'diseno'; S.dirty = false; S.geo = null; render(); break;
@@ -606,7 +713,7 @@ async function onAct(ev) {
     case 'open': {
       const x = loadDesign(b.dataset.id);
       if (!x) { setMsg('No se encontró ese diseño.', 'warn'); return; }
-      S.design = x; S.tab = 'plan'; S.dirty = false; S.geo = null; S.unlockLoc = false; render(); break;
+      S.design = x; S.tab = 'finca'; S.dirty = false; S.geo = null; S.unlockLoc = false; S.mode = 'hoy'; setLast(x.id); render(); window.scrollTo(0, 0); break;
     }
     case 'del':
       if (window.confirm('¿Borrar este diseño de este dispositivo?')) { deleteDesign(b.dataset.id); render(); }
@@ -639,8 +746,15 @@ async function onAct(ev) {
     case 'focus': d.focusId = b.dataset.id; S.tab = 'diseno'; render(); break;
     case 'select': d.focusId = b.dataset.id; S.tab = 'diseno'; render(); break;
     case 'remove':
-      d.elements = d.elements.filter((e) => e.id !== b.dataset.id);
-      d.focusId = d.elements.find((e) => e.kind === 'plant')?.id || null;
+      {
+        const el = d.elements.find((e) => e.id === b.dataset.id);
+        if (el) {
+          const fresh = el.addedAt === isoDate() && !(d.journal || []).some((j) => j.target?.id === el.id) && !(d.photos || []).some((p) => p.target?.id === el.id);
+          if (fresh) d.elements = d.elements.filter((e) => e.id !== el.id); // recién puesto hoy y sin historia: se quita sin rastro
+          else el.removedAt = isoDate(); // con historia: queda en el diario y en «Antes»
+        }
+        d.focusId = liveElements(d).find((e) => e.kind === 'plant')?.id || null;
+      }
       touch(); render(); break;
     case 'toggleReason': {
       const id = b.dataset.id;
@@ -649,7 +763,7 @@ async function onAct(ev) {
     }
     case 'place': {
       const sp = getSpecies(b.dataset.sp);
-      const el = { id: uid('e'), kind: 'plant', speciesId: sp.id, x: +b.dataset.x, y: +b.dataset.y, exposure: 'auto', wind: 'auto' };
+      const el = { id: uid('e'), kind: 'plant', speciesId: sp.id, x: +b.dataset.x, y: +b.dataset.y, exposure: 'auto', wind: 'auto', addedAt: isoDate(), nestId: nestNear(+b.dataset.x, +b.dataset.y) };
       d.elements.push(el);
       touch(); setMsg(`${sp.name} añadido. Sigue diseñando alrededor de la planta seleccionada.`); render(); break;
     }
@@ -659,13 +773,268 @@ async function onAct(ev) {
       el.x = +b.dataset.x; el.y = +b.dataset.y;
       touch(); render(); setMsg('Movido al sitio propuesto. Consejo recalculado.'); break;
     }
+    // ----- Diario -----
+    case 'noteOpen': openNote(); break;
+    case 'noteClose': closeNote(); render(); break;
+    case 'noteDropFile': {
+      const f = S.noteFiles.splice(+b.dataset.i, 1)[0];
+      if (f) URL.revokeObjectURL(f.url);
+      render(); break;
+    }
+    case 'noteSave': await saveNote(); break;
+    case 'editEntry': {
+      const j = d.journal.find((x) => x.id === b.dataset.id);
+      if (!j) return;
+      S.note = { id: j.id, target: j.target, date: j.date, kind: j.kind, action: j.action || null, note: j.note || '', photoIds: [...(j.photoIds || [])], obs: j.obs || null };
+      S.noteFiles = []; render(); break;
+    }
+    case 'delEntry':
+      if (!window.confirm('¿Borrar esta nota? Sus fotos se conservan en el lugar.')) return;
+      d.journal = d.journal.filter((x) => x.id !== b.dataset.id);
+      closeNote(); persist('Nota borrada.'); break;
+    case 'markDone': {
+      const j = d.journal.find((x) => x.id === b.dataset.id);
+      if (!j) return;
+      j.kind = 'hecho'; j.date = isoDate();
+      persist('Marcado como hecho hoy.'); break;
+    }
+    // ----- Lugares -----
+    case 'openPlace': {
+      const t = tparse(b.dataset.t);
+      if (t.type === 'finca') { S.tab = 'finca'; S.place = null; } else { S.tab = 'lugar'; S.place = t; }
+      if (S.trialOf) exitTrial(false, true);
+      S.mode = 'hoy'; S.photoView = null; render(); window.scrollTo(0, 0); break;
+    }
+    case 'addZone': {
+      const name = ($('#newZone').value || '').trim();
+      if (!name) { setMsg('Escribe un nombre para la zona.', 'warn'); return; }
+      d.zones.push({ id: uid('z'), name, cover: null });
+      persist(`Zona «${name}» creada.`); break;
+    }
+    case 'addNest': {
+      const name = ($('#newNest').value || '').trim();
+      if (!name) { setMsg('Escribe un nombre para el nido.', 'warn'); return; }
+      const n = { id: uid('n'), zoneId: b.dataset.zone || null, name, cover: null };
+      d.nests.push(n);
+      S.tab = 'lugar'; S.place = { type: 'nest', id: n.id };
+      persist(`Nido «${name}» creado.`); break;
+    }
+    case 'delPlace': {
+      const t = tparse(b.dataset.t);
+      const what = t.type === 'zone' ? 'esta zona (sus nidos quedan sin zona)' : 'este nido (sus seres quedan sin nido)';
+      if (!window.confirm(`¿Borrar ${what}? Las notas y fotos se conservan.`)) return;
+      if (t.type === 'zone') { d.zones = d.zones.filter((z) => z.id !== t.id); d.nests.forEach((n) => { if (n.zoneId === t.id) n.zoneId = null; }); }
+      if (t.type === 'nest') { d.nests = d.nests.filter((n) => n.id !== t.id); d.elements.forEach((e) => { if (e.nestId === t.id) delete e.nestId; }); }
+      S.tab = 'finca'; S.place = null; persist('Borrado.'); break;
+    }
+    case 'addPlantNest': S.sheet = { type: 'species', q: '', nestId: b.dataset.nest }; render(); break;
+    // ----- Portadas y fotos -----
+    case 'coverPick': S.coverFor = tparse(b.dataset.t); render(); break;
+    case 'coverClose': S.coverFor = null; render(); break;
+    case 'coverSet': {
+      const t = b.dataset.t ? tparse(b.dataset.t) : S.coverFor;
+      setCover(t, b.dataset.id);
+      S.coverFor = null; S.photoView = null;
+      persist('Portada cambiada.'); break;
+    }
+    case 'coverRemove': setCover(tparse(b.dataset.t), null); persist('Portada quitada. La foto sigue guardada.'); break;
+    case 'viewPhoto': S.photoView = b.dataset.id; render(); break;
+    case 'photoClose': S.photoView = null; render(); break;
+    case 'delPhoto': {
+      const id = b.dataset.id;
+      if (!window.confirm('¿Borrar esta foto de este móvil? No se puede deshacer (salvo desde una copia de seguridad).')) return;
+      d.photos = d.photos.filter((p) => p.id !== id);
+      d.journal.forEach((j) => { if (j.photoIds) j.photoIds = j.photoIds.filter((x) => x !== id); });
+      [d, ...d.zones, ...d.nests, ...d.elements].forEach((o) => { if (o.cover === id) o.cover = null; });
+      S.photoView = null;
+      try { await deleteBlob(id); forgetURL(id); } catch { /* el registro ya no la usa */ }
+      persist('Foto borrada.'); break;
+    }
+    case 'compare': {
+      const t = tparse(b.dataset.t);
+      S.compare = { t, a: null, b: null }; S.tab = 'comparar'; render(); window.scrollTo(0, 0); break;
+    }
+    // ----- Copia de seguridad -----
+    case 'backupExport': await doBackup(); break;
+    // ----- ¿Y si…? -----
+    case 'trialDiscard': exitTrial(false); render(); setMsg('Prueba descartada. El plan real no ha cambiado.'); break;
+    case 'trialApply': applyTrial(); break;
     default: break;
   }
 }
 
+function openExample() {
+  let x = loadDesign(EXAMPLE_ID);
+  if (!x) { x = exampleFarm(); try { saveDesign(x); } catch (e) { setMsg(e.message, 'warn'); } }
+  S.design = x; S.tab = 'finca'; S.dirty = false; S.mode = 'hoy'; setLast(x.id);
+  render();
+}
+
+function setCover(t, id) {
+  const d = S.design;
+  if (t.type === 'finca') d.cover = id;
+  else {
+    const list = t.type === 'zone' ? d.zones : t.type === 'nest' ? d.nests : d.elements;
+    const o = list.find((x) => x.id === t.id);
+    if (o) o.cover = id;
+  }
+}
+
+// Guarda el diseño entero sin preguntar (diario, fotos, portadas). Si no cabe, avisa y no pierde lo anterior.
+function persist(msg) {
+  try {
+    if (S.design.isSample) { doSave(); if (msg) setMsg(msg); return true; }
+    saveDesign(S.design);
+    S.dirty = false;
+    render();
+    if (msg) setMsg(msg);
+    return true;
+  } catch (e) {
+    S.dirty = true;
+    render();
+    setMsg(e.message, 'warn');
+    return false;
+  }
+}
+
+function currentTarget() {
+  if (S.tab === 'lugar' && S.place) return S.place;
+  if (S.tab === 'comparar' && S.compare) return S.compare.t;
+  if (S.tab === 'diario' && S.diaryF.t) return S.diaryF.t;
+  if (S.tab === 'diseno' && S.design.focusId && liveElements(S.design).some((e) => e.id === S.design.focusId)) return { type: 'el', id: S.design.focusId };
+  return { type: 'finca' };
+}
+
+function openNote() {
+  S.note = { target: currentTarget(), date: isoDate(), kind: 'hecho', action: null, note: '', photoIds: [], obs: null, kindTouched: false };
+  S.noteFiles = [];
+  render();
+  $('#nNote')?.focus();
+}
+
+function closeNote() {
+  S.noteFiles.forEach((f) => URL.revokeObjectURL(f.url));
+  S.noteFiles = [];
+  S.note = null;
+}
+
+async function saveNote() {
+  const n = S.note;
+  const d = S.design;
+  n.note = ($('#nNote')?.value || '').trim();
+  n.date = $('#nDate')?.value || n.date || isoDate();
+  if (!n.note && !n.action && !S.noteFiles.length && !(n.photoIds || []).length) {
+    n.err = 'Escribe algo, elige qué hiciste o añade una foto.'; render(); return;
+  }
+  n.busy = true; n.err = null; render();
+  const saved = [];
+  try {
+    for (const f of S.noteFiles) {
+      const id = uid('p');
+      await savePhotoFile(f.file, id);
+      saved.push(id);
+    }
+  } catch (e) {
+    for (const id of saved) { try { await deleteBlob(id); } catch { /* nada */ } }
+    n.busy = false;
+    n.err = friendlyError(e) + ' Tu nota sigue aquí: puedes quitar la foto y guardar solo el texto.';
+    render(); return;
+  }
+  saved.forEach((id) => d.photos.push({ id, takenAt: n.date, target: n.target, note: n.note }));
+  let j = n.id ? d.journal.find((x) => x.id === n.id) : null;
+  if (!j) { j = { id: uid('j'), createdAt: Date.now(), photoIds: [] }; d.journal.push(j); }
+  Object.assign(j, { date: n.date, kind: n.kind, action: n.action, note: n.note, target: n.target, photoIds: [...(n.photoIds || []), ...saved] });
+  // las fotos de la nota toman su fecha y lugar
+  d.photos.forEach((p) => { if (j.photoIds.includes(p.id)) { p.takenAt = j.date; p.target = j.target; } });
+  let changed = '';
+  if (n.obs && j.kind === 'observado' && j.target.type === 'el') {
+    const tag = OBS_TAGS[n.obs];
+    const el = d.elements.find((e) => e.id === j.target.id);
+    if (el && tag) {
+      el[tag.field] = tag.value;
+      el.obs = { ...(el.obs || {}), [tag.field]: j.id };
+      j.obs = n.obs;
+      changed = ` El consejo de ${placeName(d, j.target).toLowerCase()} ahora usa tu observación: «${tag.label.toLowerCase()}».`;
+    }
+  }
+  closeNote();
+  persist(`Anotado.${changed}`);
+}
+
+async function doBackup() {
+  try {
+    setMsg('Preparando la copia con fotos…');
+    if (S.dirty && !S.design.isSample) saveDesign(S.design);
+    const all = listDesigns();
+    const { text, count } = await buildBackup(all);
+    download(`finca-viva-copia-${isoDate()}.json`, text);
+    setMsg(`Copia exportada: ${count.designs} ${count.designs === 1 ? 'finca' : 'fincas'} y ${count.photos} fotos.${count.missing ? ` ${count.missing} fotos no estaban en este móvil.` : ''}`);
+  } catch (e) {
+    setMsg('No se pudo hacer la copia: ' + e.message, 'warn');
+  }
+}
+
+async function onRestore(e) {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const data = parseBackup(await f.text());
+    const existing = new Set(listDesigns().map((x) => x.id));
+    const clash = data.designs.filter((x) => existing.has(x.id)).length;
+    if (clash && !window.confirm(`La copia tiene ${clash} ${clash === 1 ? 'finca que ya está' : 'fincas que ya están'} en este móvil. Se sustituirán por la versión de la copia. ¿Seguir?`)) return;
+    const r = await restoreBackup(data);
+    const cur = S.design && loadDesign(S.design.id);
+    if (cur) { S.design = cur; S.dirty = false; }
+    render();
+    setMsg(`Restaurado: ${r.designs} ${r.designs === 1 ? 'finca' : 'fincas'} y ${r.photos} fotos.`);
+  } catch (err) {
+    setMsg(err.message, 'warn');
+  }
+}
+
+// ----- ¿Y si…? -----
+function enterTrial() {
+  S.trialOf = { design: S.design, dirty: S.dirty };
+  S.design = structuredClone(S.design);
+  S.dirty = false;
+  S.mode = 'ysi';
+}
+
+function exitTrial(apply, quiet) {
+  if (!S.trialOf) return;
+  const trial = S.design;
+  S.design = S.trialOf.design;
+  S.dirty = S.trialOf.dirty;
+  S.trialOf = null;
+  S.mode = 'hoy';
+  if (!apply && !quiet && trial) setMsg('Prueba descartada. El plan real no ha cambiado.');
+  return trial;
+}
+
+function applyTrial() {
+  const real = S.trialOf.design;
+  const trial = exitTrial(true);
+  const today = isoDate();
+  const liveReal = new Map(liveElements(real).map((e) => [e.id, e]));
+  const tasks = [];
+  const name = (e) => placeName(trial, { type: 'el', id: e.id });
+  trial.elements.forEach((e) => {
+    const r = liveReal.get(e.id);
+    if (!real.elements.some((x) => x.id === e.id)) { if (!e.removedAt) tasks.push([e, e.kind === 'plant' ? 'plante' : 'otra', `${e.kind === 'plant' ? 'Plantar' : 'Poner'} ${name(e)} (decidido en «¿Y si…?»)`]); }
+    else if (r && e.removedAt) tasks.push([e, 'otra', `Quitar ${name(e)} (decidido en «¿Y si…?»)`]);
+    else if (r && Math.hypot(r.x - e.x, r.y - e.y) > 0.05) tasks.push([e, 'otra', `Mover ${name(e)} (decidido en «¿Y si…?»)`]);
+  });
+  real.elements = trial.elements.filter((e) => !(e.removedAt && !real.elements.some((x) => x.id === e.id)));
+  real.focusId = trial.focusId;
+  real.stage = trial.stage;
+  tasks.forEach(([e, action, note]) => real.journal.push({ id: uid('j'), date: today, kind: 'pendiente', action, note, target: { type: e.kind === 'plant' ? 'el' : 'finca', id: e.kind === 'plant' ? e.id : undefined }, photoIds: [], createdAt: Date.now() }));
+  S.design = real;
+  persist(tasks.length ? `Aplicado al plan. ${tasks.length} ${tasks.length === 1 ? 'tarea queda' : 'tareas quedan'} como pendiente en el diario: nada se da por hecho hasta que lo marques.` : 'No había cambios que aplicar.');
+}
+
 function addElement(base) {
   const d = S.design;
-  const el = { id: uid('e'), x: d.plot.width / 2, y: d.plot.depth / 2, exposure: 'auto', wind: 'auto', ...base };
+  const el = { id: uid('e'), x: d.plot.width / 2, y: d.plot.depth / 2, exposure: 'auto', wind: 'auto', addedAt: isoDate(), ...base };
   d.elements.push(el);
   d.focusId = el.id;
   touch();
@@ -675,11 +1044,22 @@ function addElement(base) {
 }
 
 function addPlant(sp, custom) {
+  const nestId = S.sheet && S.sheet.nestId;
   S.sheet = null;
   if (!sp && !custom) return;
   const base = { kind: 'plant' };
   if (custom) base.custom = custom; else base.speciesId = sp.id;
-  addElement(base);
+  if (!nestId) { addElement(base); return; }
+  // desde un nido: se coloca junto a sus seres y se queda en la página del nido
+  const d = S.design;
+  const mates = liveElements(d).filter((e) => e.nestId === nestId);
+  const cx = mates.length ? mates.reduce((a, e) => a + e.x, 0) / mates.length : d.plot.width / 2;
+  const cy = mates.length ? mates.reduce((a, e) => a + e.y, 0) / mates.length : d.plot.depth / 2;
+  const ang = mates.length * 2.1;
+  const el = { id: uid('e'), exposure: 'auto', wind: 'auto', addedAt: isoDate(), nestId, ...base,
+    x: clamp(cx + Math.cos(ang) * 1.2, 0, d.plot.width), y: clamp(cy + Math.sin(ang) * 1.2, 0, d.plot.depth) };
+  d.elements.push(el);
+  persist(`${placeName(d, { type: 'el', id: el.id })} añadido al nido. Puedes ajustar su sitio en Diseño.`);
 }
 
 function doSave() {
@@ -753,10 +1133,12 @@ async function doForecast() {
 async function onImport(e) {
   const f = e.target.files[0];
   if (!f) return;
+  const text = await f.text();
+  if (text.includes('"copia-completa"')) { await onRestore({ target: { files: [new File([text], f.name)] } }); return; }
   try {
-    const d = importJSON(await f.text());
+    const d = importJSON(text);
     saveDesign(d);
-    S.design = d; S.tab = 'plan'; S.dirty = false; render();
+    S.design = d; S.tab = 'finca'; S.dirty = false; render();
     setMsg('Diseño importado y guardado.');
   } catch (err) {
     setMsg('No se pudo abrir: ' + err.message, 'warn');
@@ -770,7 +1152,14 @@ window.addEventListener('beforeunload', (e) => { if (S.dirty && S.design && !S.d
 // Exponer para pruebas manuales en consola (no se usa en producción)
 window.__fv = { S, SPECIES };
 
-render();
+// Arranque: abre la última finca en «Mi finca»; la primera vez, la finca de ejemplo.
+(function start() {
+  const last = lastDesignId();
+  const x = last && loadDesign(last);
+  if (x) { S.design = x; S.tab = 'finca'; }
+  else if (!listDesigns().length) { openExample(); return; }
+  render();
+})();
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});

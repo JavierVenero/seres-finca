@@ -20,6 +20,12 @@ export function newDesign(name = 'Mi parcela') {
     focusId: null,
     stage: 'hoy',
     forecast: null,
+    // Mi finca y diario
+    cover: null, // id de foto (de d.photos) usada como portada
+    zones: [], // {id, name, cover}
+    nests: [], // {id, zoneId, name, cover}
+    photos: [], // {id, takenAt, target:{type,id}, note} — el archivo está en IndexedDB, no aquí
+    journal: [], // {id, date, kind, action, note, target, photoIds, createdAt, obs}
   };
 }
 
@@ -65,17 +71,39 @@ function readAll() {
 }
 
 export function listDesigns() {
-  return Object.values(readAll()).sort((x, y) => (y.savedAt || 0) - (x.savedAt || 0));
+  return Object.values(readAll()).map(migrate).sort((x, y) => (y.savedAt || 0) - (x.savedAt || 0));
 }
+
+export class TextStorageError extends Error {}
 
 export function saveDesign(d) {
   const all = readAll();
+  const prev = d.savedAt;
   d.savedAt = Date.now();
   d.updatedAt = d.savedAt;
   all[d.id] = d;
-  localStorage.setItem(KEY, JSON.stringify(all));
-  localStorage.setItem(LAST, d.id);
+  try {
+    localStorage.setItem(KEY, JSON.stringify(all));
+    localStorage.setItem(LAST, d.id);
+  } catch (e) {
+    d.savedAt = prev;
+    throw new TextStorageError('No queda espacio en este navegador para guardar el texto del diseño. Lo guardado antes sigue ahí. Exporta una copia de seguridad.');
+  }
   return d;
+}
+
+export function putDesigns(list) {
+  const all = readAll();
+  list.forEach((d) => { all[d.id] = d; });
+  try {
+    localStorage.setItem(KEY, JSON.stringify(all));
+  } catch {
+    throw new TextStorageError('No queda espacio en este navegador para restaurar la copia.');
+  }
+}
+
+export function setLast(id) {
+  try { localStorage.setItem(LAST, id); } catch { /* sin importancia */ }
 }
 
 export function loadDesign(id) {
@@ -93,9 +121,11 @@ export function lastDesignId() {
   return localStorage.getItem(LAST);
 }
 
-function migrate(d) {
+export function migrate(d) {
   const base = newDesign();
-  return { ...base, ...d, plot: { ...base.plot, ...(d.plot || {}) }, site: { ...base.site, ...(d.site || {}) } };
+  const out = { ...base, ...d, plot: { ...base.plot, ...(d.plot || {}) }, site: { ...base.site, ...(d.site || {}) } };
+  ['zones', 'nests', 'photos', 'journal', 'elements'].forEach((k) => { if (!Array.isArray(out[k])) out[k] = []; });
+  return out;
 }
 
 export function exportJSON(d) {

@@ -4,6 +4,9 @@ Web móvil en español para quien no sabe de campo: marca su parcela, elige una 
 qué va cerca, qué conviene separar, qué cambia cuando los árboles crecen y qué no hace falta comprar todavía.
 Ámbito de datos: Canarias (sin validar aún localmente; la app lo dice).
 
+## Novedades rama `beta/mi-finca-diario`
+Mi finca (portada, zonas y nidos con nombre libre, estación, tiempo con aviso), diario rápido «Anotar algo» con fotos, comparar dos fechas, copia de seguridad con fotos, «¿Y si…?» y «Antes». Ver RETOMAR.md.
+
 ## Abrirla
 
 Requisitos: Node 20 o superior.

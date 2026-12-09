@@ -17,3 +17,13 @@ export function download(filename, text, type = 'application/json') {
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
+
+import { SOURCES } from '../data/sources.js';
+export function srcLink(ref) {
+  // ref: id de SOURCES o {id, url} (ficha concreta de una especie)
+  const id = typeof ref === 'object' ? ref.id : ref;
+  const s = SOURCES[id];
+  if (!s) return '';
+  const url = (typeof ref === 'object' && ref.url) || s.url;
+  return url ? `<a href="${esc(url)}" target="_blank" rel="noopener" title="${esc(s.title)}">[${esc(s.short)}]</a>` : `<span title="${esc(s.title)}">[${esc(s.short)}]</span>`;
+}
