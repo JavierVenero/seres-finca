@@ -128,7 +128,7 @@ test('fallo de geolocalización: se puede seguir sin ubicación', async ({ page 
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Diseñar mi parcela' }).click();
-  await page.getByRole('button', { name: /Usar la ubicación de mi móvil/ }).click();
+  await page.getByRole('button', { name: /Fijar la ubicación con mi móvil/ }).click();
   await expect(page.locator('#geoMsg')).toContainText('No hay ubicación');
   await page.locator('#island').selectOption('Tenerife');
   await expect(page.locator('#locText')).toContainText('Tenerife');
@@ -225,7 +225,7 @@ test('ubicación del móvil: deduce isla, vertiente, altitud y zona, y todo se p
   await page.route('https://api.open-meteo.com/v1/elevation**', (route) => { asked = route.request().url(); route.fulfill({ json: { elevation: [720.0] } }); });
   await page.goto('/');
   await page.getByRole('button', { name: 'Diseñar mi parcela' }).click();
-  await page.getByRole('button', { name: /Usar la ubicación de mi móvil/ }).click();
+  await page.getByRole('button', { name: /Fijar la ubicación con mi móvil/ }).click();
   await expect(page.locator('#geoMsg')).toContainText('±8 m');
   await expect(page.locator('#vertiente')).toHaveValue('norte');
   await expect(page.locator('#derivedNote')).toContainText('Teide');
@@ -236,4 +236,14 @@ test('ubicación del móvil: deduce isla, vertiente, altitud y zona, y todo se p
   // corrección manual
   await page.locator('#vertiente').selectOption('sur');
   await expect(page.locator('#derivedNote')).toContainText('Vertiente indicada por ti');
+  // queda fijada: guardar, moverse a otro sitio y reabrir no la cambia
+  await expect(page.locator('#lockedLoc')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Fijar la ubicación/ })).toHaveCount(0);
+  await page.locator('#saveBtn').click();
+  await context.setGeolocation({ latitude: 27.80, longitude: -15.50, accuracy: 8 });
+  await page.reload();
+  await page.getByRole('button', { name: 'Mi parcela', exact: true }).click();
+  await page.locator('[data-tab="parcela"]').click();
+  await expect(page.locator('#locText')).toContainText('28,42');
+  await expect(page.locator('#lockedLoc')).toBeVisible();
 });

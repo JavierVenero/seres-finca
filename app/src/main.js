@@ -115,20 +115,22 @@ function parcelaHTML() {
   const outside = loc.lat != null && !inCanarias(loc.lat, loc.lon);
   const site = { vertiente: 'nose', zona: 'nose', altitud: null, ...(d.site || {}) };
   const canAskElevation = loc.lat != null && !loc.approx && !d.isSample;
+  const locked = !!loc.fixedAt && !S.unlockLoc;
   return `
   <section class="card">
     <h2>¿Dónde está?</h2>
     <p class="muted">Recomendado: la posición decide qué datos regionales se aplican. No sale de tu móvil salvo que tú pidas la altitud o la previsión del tiempo (te decimos antes qué se envía).</p>
-    <button class="btn" data-act="geo">📍 Usar la ubicación de mi móvil</button>
-    <p class="muted small">Mejor al aire libre y de pie en la parcela. Te diremos la precisión que da el móvil; con ella deducimos isla, vertiente, altitud y zona, y la latitud para calcular las sombras.</p>
+    ${locked ? `<p class="note good" id="lockedLoc">📌 Ubicación de esta finca fijada el ${timeLabel(loc.fixedAt)}. Se guarda con el diseño y no se vuelve a pedir al móvil.</p>
+      <button class="btn small" data-act="unlockLoc">Cambiar la ubicación de esta finca</button>` : `<button class="btn" data-act="geo">📍 Fijar la ubicación con mi móvil</button>
+    <p class="muted small">Hazlo una sola vez, de pie en tu finca y al aire libre. Queda guardada con el diseño; abrir la app en otro sitio no la cambia. Te diremos la precisión que da el móvil; con ella deducimos isla, vertiente, altitud y zona, y la latitud para calcular las sombras.</p>`}
     ${S.geo ? `<p class="note ${S.geo.state}" id="geoMsg">${esc(S.geo.text)}</p>` : ''}
-    <label>O elige isla
+    ${locked ? '' : `<label>O elige isla
       <select id="island"><option value="">—</option>${Object.keys(ISLANDS).map((i) => `<option ${loc.island === i ? 'selected' : ''}>${i}</option>`).join('')}</select>
     </label>
     <details><summary>Escribir coordenadas a mano</summary>
       <div class="row2"><label>Latitud<input id="lat" inputmode="decimal" value="${loc.lat ?? ''}"></label><label>Longitud<input id="lon" inputmode="decimal" value="${loc.lon ?? ''}"></label></div>
       <button class="btn small" data-act="setCoords">Usar estas coordenadas</button>
-    </details>
+    </details>`}
     <p class="note" id="locText">${locText}</p>
     ${outside ? '<p class="note warn" id="outsideWarn">Fuera de Canarias: esta beta no tiene datos validados para tu zona. Puedes seguir, pero toma los consejos como orientación sin validar.</p>' : ''}
     <div class="row2">
@@ -588,7 +590,7 @@ async function onAct(ev) {
       if (S.dirty && !d.isSample && !window.confirm('Tienes cambios sin guardar. ¿Salir igualmente?')) return;
       S.design = null; S.dirty = false; render(); break;
     case 'new':
-      S.design = newDesign(); S.tab = 'parcela'; S.dirty = true; S.geo = null; render(); break;
+      S.design = newDesign(); S.tab = 'parcela'; S.dirty = true; S.geo = null; S.unlockLoc = false; render(); break;
     case 'sample': {
       S.design = structuredClone(sampleDesigns().find((x) => x.id === b.dataset.id));
       S.tab = 'diseno'; S.dirty = false; S.geo = null; render(); break;
@@ -596,7 +598,7 @@ async function onAct(ev) {
     case 'open': {
       const x = loadDesign(b.dataset.id);
       if (!x) { setMsg('No se encontró ese diseño.', 'warn'); return; }
-      S.design = x; S.tab = 'plan'; S.dirty = false; render(); break;
+      S.design = x; S.tab = 'plan'; S.dirty = false; S.geo = null; S.unlockLoc = false; render(); break;
     }
     case 'del':
       if (window.confirm('¿Borrar este diseño de este dispositivo?')) { deleteDesign(b.dataset.id); render(); }
@@ -611,11 +613,15 @@ async function onAct(ev) {
       const lat = parseFloat(String($('#lat').value).replace(',', '.'));
       const lon = parseFloat(String($('#lon').value).replace(',', '.'));
       if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) { setMsg('Coordenadas no válidas.', 'warn'); return; }
-      d.location = { mode: 'manual', island: 'Coordenadas escritas a mano', lat, lon };
+      d.location = { mode: 'manual', island: 'Coordenadas escritas a mano', lat, lon, fixedAt: Date.now() };
+      S.unlockLoc = false;
       applyDerived(d);
       touch(); render(); break;
     }
     case 'elevation': doElevation(); break;
+    case 'unlockLoc':
+      if (window.confirm('La ubicación de una finca no cambia. ¿Seguro que quieres corregirla? Si estás en otra finca, mejor crea un diseño nuevo.')) { S.unlockLoc = true; render(); }
+      break;
     case 'addPlant': S.sheet = { type: 'species', q: '' }; render(); break;
     case 'closeSheet': S.sheet = null; render(); break;
     case 'pickSp': addPlant(getSpecies(b.dataset.id)); break;
@@ -691,7 +697,8 @@ function doGeo() {
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       const { latitude: lat, longitude: lon, accuracy, altitude, altitudeAccuracy } = pos.coords;
-      S.design.location = { mode: 'gps', lat, lon, accuracy };
+      S.design.location = { mode: 'gps', lat, lon, accuracy, fixedAt: Date.now() };
+      S.unlockLoc = false;
       const hasAlt = typeof altitude === 'number';
       applyDerived(S.design, hasAlt ? { altitud: altitude, altitudSource: 'gps' } : {});
       S.design.location.altAccuracy = hasAlt ? altitudeAccuracy : null;

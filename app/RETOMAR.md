@@ -23,6 +23,7 @@ Rama: `beta/finca-viva-sintropica`. `main` y los archivos originales de la raíz
 
 ## Ubicación (9 dic)
 - Hecho: el GPS (alta precisión) alimenta isla, vertiente, altitud y zona; el usuario puede corregir cada valor.
+- La ubicación se fija una sola vez por finca (`location.fixedAt`) y se guarda con el diseño; para cambiarla hay que confirmarlo. Otra finca = otro diseño.
 - Pendiente: vertiente en La Palma, La Gomera, El Hierro, Lanzarote y Fuerteventura (islas alargadas o cumbres sin
   coordenadas verificadas). Lo correcto sería usar la orientación de la ladera calculada con el DEM (pedir 4–5 puntos
   alrededor) en lugar de la dirección a la cumbre.
